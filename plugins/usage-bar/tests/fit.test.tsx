@@ -17,8 +17,6 @@ const detailOf = async (ui: Pick<Mounted, 'find' | 'findAll'>) => {
   }
   return {
     rows,
-    gap: row?.props.columnGap,
-    resetsWord: texts.includes('resets'),
     sevenReset: texts.includes('3d 4h'),
     exact: texts.includes('12,614,230'),
     ctxWord: texts.includes('ctx'),
@@ -43,14 +41,14 @@ test('a wide panel, or one not measured yet, shows every detail on one row', asy
     const ui = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns } })
     expect(await detailOf(ui)).toEqual({
       rows: 1,
-      gap: 2,
-      resetsWord: true,
       sevenReset: true,
       exact: true,
       ctxWord: true,
       gauge: true,
       separators: 6,
     })
+    // One space each side of a separator, at any width.
+    expect((await ui.find({ type: 'Box', key: 'row' }))?.props.columnGap).toBe(1)
     await ui.unmount()
   }
 })
@@ -73,23 +71,20 @@ test('narrowing the panel drops one detail at a time, least useful first, then s
       continue
     }
     expect(isOneRow).toBe(true) // once split, it stays split
-    if (now.gap === 1) goneAt.wideGaps ??= bodyColumns
-    if (!now.resetsWord) goneAt.resetsWord ??= bodyColumns
     if (!now.sevenReset) goneAt.sevenReset ??= bodyColumns
     if (!now.exact) goneAt.exact ??= bodyColumns
     if (!now.ctxWord) goneAt.ctxWord ??= bodyColumns
     if (!now.gauge) goneAt.gauge ??= bodyColumns
     // Nothing comes back while the panel narrows.
     for (const [detail, at] of Object.entries(goneAt)) {
-      if (detail === 'wideGaps') expect(now.gap).toBe(1)
-      else expect({ detail, isShown: now[detail as keyof typeof now] === true, at }).toEqual({ detail, isShown: false, at })
+      expect({ detail, isShown: now[detail as keyof typeof now] === true, at }).toEqual({ detail, isShown: false, at })
     }
   }
 
   // Where each step starts, from the cell estimates: a part counted too wide or too narrow moves these. Update them
   // when a part's text changes, after checking the real band.
-  expect(goneAt).toEqual({ wideGaps: 128, resetsWord: 116, sevenReset: 104, exact: 95, ctxWord: 87, gauge: 78, oneRow: 70 })
-  const order = ['wideGaps', 'resetsWord', 'sevenReset', 'exact', 'ctxWord', 'gauge', 'oneRow'].map(detail => goneAt[detail] ?? 0)
+  expect(goneAt).toEqual({ sevenReset: 101, exact: 91, ctxWord: 83, gauge: 79, oneRow: 71 })
+  const order = ['sevenReset', 'exact', 'ctxWord', 'gauge', 'oneRow'].map(detail => goneAt[detail] ?? 0)
   expect(order.every(at => at > 20)).toBe(true)
   expect([...order].sort((a, b) => b - a)).toEqual(order)
   expect(new Set(order).size).toBe(order.length)

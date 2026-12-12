@@ -12,13 +12,13 @@ By default the bar shows the items without *(off until added)*; add the others i
 
 | Item | Meaning |
 |---|---|
-| ◔ **1M ctx 21%** | How full the context window is, as a share of the whole window (1M or 200k); Claude Code's own hint counts toward auto-compact instead |
+| ◔ **ctx 21%** | How full the context window is, as a share of the whole window (1M or 200k: click it to see which); Claude Code's own hint counts toward auto-compact instead |
 | **↑ 118,829 ↓ 1,592** | Input tokens (cache reads included) and output tokens this session, subagents included *(off until added)* |
 | **5h ▬▬▭ 38%** | Your 5-hour usage limit |
-| **resets 2h 14m** | When the 5-hour window resets (a separate item, so it can be moved or ticked off) |
+| **↻ 2h 14m** | When the 5-hour window resets (a separate item, so it can be moved or ticked off) |
 | **pace 54%** | Where the 5-hour limit ends up at your average rate so far; `limit in 1h 20m` (red) when that rate hits the limit before the reset |
 | **7d 12%** | Your weekly usage limit *(off until added)* |
-| **resets 3d 4h** | When the weekly window resets (its own item; the first to go in a narrow panel) *(off until added)* |
+| **↻ 3d 4h** | When the weekly window resets (its own item; the first to go in a narrow panel) *(off until added)* |
 | **session 2h 14m** | How long ago this session began *(off until added)* |
 | **worked 1h 5m** | How long Claude has spent working on your prompts this session *(off until added)* |
 | **12 prompts** | Prompts you sent: not slash commands, tool results or answers to Claude's questions *(off until added)* |
@@ -34,8 +34,8 @@ By default the bar shows the items without *(off until added)*; add the others i
 Click any item on the bar to see its figures in words underneath; click it again, or ✕, to hide them.
 
 Figures turn yellow from 60% and red from 80%. The countdowns update every 15 seconds. In a narrow panel the row
-drops its least useful details first ("resets" becomes `↻`, then the 7d countdown goes, then exact token counts become `12.6M`, then "ctx", then the gauge),
-and below that splits into two rows. In the terminal the mod draws nothing unless you turn it on (see Settings), so a
+drops its least useful details first (the 7d reset, then exact token counts become `12.6M`, then "ctx", then the
+gauge), and below that splits into two rows. In the terminal the mod draws nothing unless you turn it on (see Settings), so a
 custom `statusLine` you already have stays as it is.
 
 ## Settings

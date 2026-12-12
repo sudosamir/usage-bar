@@ -25,7 +25,7 @@ const paceOf = async (ui: Awaited<ReturnType<typeof band>>) => {
 test('the 7d limit shows when it resets, in days and hours', async ($, on) => {
   const ui = await band([$, on], 38, at(134))
   const texts = (await ui.findAll({ type: 'Text' })).map(found => found.text)
-  expect(texts.slice(texts.indexOf('7d'))).toEqual(['7d', '12%', '│', 'resets', '3d 4h'])
+  expect(texts.slice(texts.indexOf('7d'))).toEqual(['7d', '12%', '│', '↻', '3d 4h'])
   await ui.unmount()
 })
 
@@ -68,7 +68,7 @@ test('under an hour a span shows minutes alone', async ($, on) => {
   await ui.unmount()
 })
 
-test('every countdown keeps a mark: "resets" where there is room, ↻ where there is not', async ($, on) => {
+test('every countdown keeps its ↻ mark, at every width', async ($, on) => {
   const ui = await band([$, on], 38, at(134))
   const marks = new Set<string>()
   for (let bodyColumns = 200; bodyColumns >= 20; bodyColumns--) {
@@ -77,7 +77,7 @@ test('every countdown keeps a mark: "resets" where there is room, ↻ where ther
     texts.forEach((text, i) => {
       if (text.props.color !== 'cyan') return
       const mark = texts[i - 1]?.text ?? ''
-      expect({ bodyColumns, countdown: text.text, mark: ['resets', '↻'].includes(mark) }).toEqual({
+      expect({ bodyColumns, countdown: text.text, mark: mark === '↻' }).toEqual({
         bodyColumns,
         countdown: text.text,
         mark: true,
@@ -85,7 +85,7 @@ test('every countdown keeps a mark: "resets" where there is room, ↻ where ther
       marks.add(mark)
     })
   }
-  expect([...marks].sort()).toEqual(['resets', '↻'])
+  expect([...marks]).toEqual(['↻'])
   await ui.unmount()
 })
 
@@ -110,7 +110,7 @@ test('the 5h usage and its reset are two items: either can be ticked off or move
   expect(texts).not.toContain('5h')
   // Moved before the usage it came from; the items the saved list lacks come after their neighbours in the first order,
   // shown or not as in the default (the pace: shown; the 7d usage and reset: not).
-  expect(texts.filter(text => ['ctx', '↑', 'resets', '5h', 'pace', '7d'].includes(text))).toEqual(['ctx', '↑', 'resets', 'pace'])
+  expect(texts.filter(text => ['ctx', '↑', '↻', '5h', 'pace', '7d'].includes(text))).toEqual(['ctx', '↑', '↻', 'pace'])
 
   saved = [{ id: 'fiveReset', on: false }]
   await $.session.start({ cwd: '/w', surface: 'vscode', isInteractive: true })
@@ -130,9 +130,9 @@ test('a saved layout without the 5h reset gets it right after the 5h usage, not 
 
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 200 } })
   const texts = (await ui.findAll({ type: 'Text' })).map(found => found.text)
-  const firsts = texts.filter(text => ['7d', '5h', 'resets', 'ctx', '↑', 'pace'].includes(text))
+  const firsts = texts.filter(text => ['7d', '5h', '↻', 'ctx', '↑', 'pace'].includes(text))
   // The 5h reset, on by default, comes in right after the 5h usage; the 7d reset, off by default, stays off.
-  expect(firsts).toEqual(['7d', '5h', 'resets', 'ctx', '↑', 'pace'])
+  expect(firsts).toEqual(['7d', '5h', '↻', 'ctx', '↑', 'pace'])
   await ui.unmount()
 })
 
@@ -149,7 +149,7 @@ test('the 7d usage and its reset are two items too: either can be shown alone', 
   const keys = async () => (await ui.findAll({ type: 'Box' })).map(box => box.key).filter(key => key === 'seven' || key === 'sevenReset')
   expect(await keys()).toEqual(['seven', 'sevenReset'])
   const texts = (await ui.findAll({ type: 'Text' })).map(found => found.text)
-  expect(texts.slice(0, 5)).toEqual(['7d', '12%', '│', 'resets', '3d 4h'])
+  expect(texts.slice(0, 5)).toEqual(['7d', '12%', '│', '↻', '3d 4h'])
 
   saved = [
     { id: 'seven', on: false },
