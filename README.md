@@ -75,6 +75,19 @@ with `sudosamir9/usage-bar`, then **Add plugin**.
 Then open a new Claude session in VS Code. The bar starts with context, tokens and the limits; press its **⚙** to add
 more.
 
+## Update
+
+Your copy doesn't change when this repository does. To get the latest version, from a shell:
+
+```bash
+claude plugin marketplace update usage-bar
+claude plugin update usage-bar
+```
+
+Then restart Claude Code (close and reopen VS Code, or the Claude panel). To get new versions without asking, turn on
+auto-update for the `usage-bar` marketplace: `/plugin` in a terminal session, then **Marketplaces**, then
+**usage-bar**. Your bar layout and settings are kept across updates.
+
 ## Notes
 - Token totals are the whole session's: when the mod loads, it reads them from the session's transcript files on your
   machine (subagents included), then adds each turn. A session reopened from History shows its totals right away.
