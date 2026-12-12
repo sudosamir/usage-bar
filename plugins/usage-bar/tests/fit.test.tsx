@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Mounted, TestBody } from 'claude-code/testing'
 
-import { BAND, NOW, shownTokens, turn, usageIs } from './kit'
+import { BAND, layoutIs, NOW, shownTokens, turn, usageIs } from './kit'
 
 // The band's width (`bodyColumns`, in character cells) decides how much the row
 // shows: the most detail that fits on one row, then two tidy rows.
@@ -30,6 +30,7 @@ const detailOf = async (ui: Pick<Mounted, 'find' | 'findAll'>) => {
 /** A session with big totals: ↑ 12,614,230 ↓ 102,220, ctx 23 %, 5h 58 % (limit in 2h 0m), 7d 23 % (resets in 3d 4h). */
 const bigSession = async (...[$, on]: Parameters<TestBody>) => {
   mock.clock(on, { now: NOW })
+  layoutIs(on)
   usageIs(on, 23, 58, 23)
   on('turn.complete', () => ({ text: 'ok' }))
   await $.turn.complete(turn(14_230, 12_000_000, 600_000, 102_220))
@@ -101,6 +102,7 @@ test('narrowing the panel drops one detail at a time, least useful first, then s
 
 test('compact numbers keep three figures at most and round to the next unit', async ($, on) => {
   mock.clock(on, { now: NOW })
+  layoutIs(on)
   usageIs(on, 23, 58, 23)
   on('turn.complete', () => ({ text: 'ok' }))
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 20 } })

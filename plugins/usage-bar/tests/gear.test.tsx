@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { BAND, NOW, storeHolds, usageIs } from './kit'
+import { BAND, CLASSIC_LAYOUT, NOW, storeHolds, usageIs } from './kit'
 
 // The ⚙ at the row's end opens a pane: the items on the bar, in order (click one to select it, then move or remove it
 // with one toolbar), and below them the items to add, in groups. The choice is kept across sessions ($.store).
@@ -39,7 +39,7 @@ const itemsShown = async (ui: { findAll: (q: { type: string }) => Promise<{ text
     .filter(text => ['ctx', '↑', '5h', 'pace', 'limit in', '7d'].includes(text))
 
 test('the ⚙ at the end of the row opens the settings pane', async ($, on) => {
-  storeHolds(on)
+  storeHolds(on, CLASSIC_LAYOUT)
   const opened: string[] = []
   on('ui.open', (_, e) => {
     opened.push(e.id)
@@ -54,7 +54,7 @@ test('the ⚙ at the end of the row opens the settings pane', async ($, on) => {
 })
 
 test('every row on the bar has its own ✕; one click takes the item off, to “Add to the bar”, and saves it', async ($, on) => {
-  const written = storeHolds(on)
+  const written = storeHolds(on, CLASSIC_LAYOUT)
   await session($, on)
 
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
@@ -76,7 +76,7 @@ test('every row on the bar has its own ✕; one click takes the item off, to “
 })
 
 test('removing the selected item clears the selection: added back, it is not selected', async ($, on) => {
-  storeHolds(on)
+  storeHolds(on, CLASSIC_LAYOUT)
   await session($, on)
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await pane.press({ key: 'pick-tokens' })
@@ -88,7 +88,7 @@ test('removing the selected item clears the selection: added back, it is not sel
 })
 
 test('+ puts an item at the end of the bar', async ($, on) => {
-  storeHolds(on)
+  storeHolds(on, CLASSIC_LAYOUT)
   await session($, on)
 
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
@@ -101,7 +101,7 @@ test('+ puts an item at the end of the bar', async ($, on) => {
 })
 
 test('Up, Down and To top move the selected item among those on the bar; the selection stays on it', async ($, on) => {
-  storeHolds(on)
+  storeHolds(on, CLASSIC_LAYOUT)
   await session($, on)
 
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
@@ -125,14 +125,14 @@ test('Up, Down and To top move the selected item among those on the bar; the sel
   await pane.press({ key: 'top' })
   expect(await itemsShown(bar)).toEqual(['5h', '↑', 'ctx', '7d'])
 
-  await pane.press({ key: 'reset' })
-  expect(await itemsShown(bar)).toEqual(['ctx', '↑', '5h', 'limit in', '7d'])
+  await pane.press({ key: 'reset' }) // the default: 5h usage, its reset, pace, context, cost, branch
+  expect(await itemsShown(bar)).toEqual(['5h', 'limit in', 'ctx'])
   await bar.unmount()
   await pane.unmount()
 })
 
 test('clicking an item selects it and shows the move toolbar; clicking it again clears the selection', async ($, on) => {
-  storeHolds(on)
+  storeHolds(on, CLASSIC_LAYOUT)
   await session($, on)
 
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
@@ -148,7 +148,7 @@ test('clicking an item selects it and shows the move toolbar; clicking it again 
 })
 
 test('“Add to the bar” lists the items not shown, in groups, each with a sample of what it draws', async ($, on) => {
-  storeHolds(on)
+  storeHolds(on, CLASSIC_LAYOUT)
   await session($, on)
 
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
@@ -173,7 +173,8 @@ test('“Add to the bar” lists the items not shown, in groups, each with a sam
 })
 
 test('a saved layout comes back in a new session; one from another version is made whole', async ($, on) => {
-  // An item this version doesn't know is dropped; one it has that the saved list lacks is added, shown.
+  // An item this version doesn't know is dropped; one it has that the saved list lacks is added, shown or not as in
+  // the default (tokens: not).
   // A repeat is dropped too: the first entry for an item decides.
   storeHolds(on, [
     { id: 'weather', on: true },
@@ -184,7 +185,7 @@ test('a saved layout comes back in a new session; one from another version is ma
   await session($, on)
 
   const bar = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await itemsShown(bar)).toEqual(['ctx', '↑', '5h', 'limit in'])
+  expect(await itemsShown(bar)).toEqual(['ctx', '5h', 'limit in'])
   await bar.unmount()
 })
 
@@ -199,7 +200,7 @@ test('every item ticked off: no row, but the ⚙ stays so they can be brought ba
 })
 
 test('Done closes the pane', async ($, on) => {
-  storeHolds(on)
+  storeHolds(on, CLASSIC_LAYOUT)
   const closed: string[] = []
   on('ui.close', (_, e) => {
     closed.push(e.id)
@@ -214,7 +215,7 @@ test('Done closes the pane', async ($, on) => {
 })
 
 test('a selected item shows what it does, under its row; unselected, the description goes', async ($, on) => {
-  storeHolds(on)
+  storeHolds(on, CLASSIC_LAYOUT)
   await session($, on)
 
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
@@ -238,7 +239,7 @@ test('a selected item shows what it does, under its row; unselected, the descrip
 })
 
 test('the 5h usage description names the thresholds set in /config', { options: { warn_at: 50, alert_at: 90 } }, async ($, on) => {
-  storeHolds(on)
+  storeHolds(on, CLASSIC_LAYOUT)
   await session($, on)
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await pane.press({ key: 'pick-five' })
@@ -254,5 +255,19 @@ test('the rows are numbered without padding, so 10 and up line up with 1 to 9', 
   expect(labels.slice(8, 11)).toEqual(['9  Claude’s working time', '10  Prompts you typed', '11  Work done'])
   await pane.press({ key: 'pick-prompts' })
   expect((await pane.find({ type: 'Button', key: 'pick-prompts' }))?.text).toBe('▶ 10  Prompts you typed')
+  await pane.unmount()
+})
+
+test('a fresh install shows the default bar: 5h usage, its reset, pace, context, cost, git branch, in that order', async ($, on) => {
+  storeHolds(on) // nothing saved yet
+  await session($, on)
+  const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  const onBar = (await pane.findAll({ type: 'Button' })).map(b => b.key).filter(k => k?.startsWith('pick-')).map(k => k?.slice(5))
+  expect(onBar).toEqual(['five', 'fiveReset', 'pace', 'ctx', 'cost', 'branch'])
+
+  // Reset to default brings back the same, after any change.
+  await pane.press({ key: 'preset-everything' })
+  await pane.press({ key: 'reset' })
+  expect((await pane.findAll({ type: 'Button' })).map(b => b.key).filter(k => k?.startsWith('pick-')).map(k => k?.slice(5))).toEqual(onBar)
   await pane.unmount()
 })

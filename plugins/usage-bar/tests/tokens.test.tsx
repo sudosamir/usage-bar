@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { BAND, NOW, asked, filesAre, said, sessionIs, shownTokens, turn, usageIs } from './kit'
+import { asked, BAND, CLASSIC_LAYOUT, filesAre, NOW, said, sessionIs, shownTokens, storeHolds, turn, usageIs } from './kit'
 
 // The ↑/↓ totals are the session's, not only what happened since the mod
 // loaded: when the mod loads, and when a session starts (a resume, a /clear),
@@ -11,6 +11,7 @@ const START = { cwd: '/work', surface: 'vscode', isInteractive: true } as const
 
 test('a resumed session shows its whole transcript: subagents included, each message once', async ($, on) => {
   mock.clock(on, { now: NOW })
+  storeHolds(on, CLASSIC_LAYOUT)
   usageIs(on, 21, 38, 12)
   sessionIs(on, () => ({ id: 's1', transcriptPath: `${DIR}/s1.jsonl` }))
   filesAre(on, {
@@ -41,6 +42,7 @@ test('a resumed session shows its whole transcript: subagents included, each mes
 
 test('a hot reload or a compaction keeps the totals; a cleared conversation counts its own transcript', async ($, on) => {
   mock.clock(on, { now: NOW })
+  storeHolds(on, CLASSIC_LAYOUT)
   usageIs(on, 21, 38, 12)
   let now = { id: 's1', transcriptPath: `${DIR}/s1.jsonl` }
   sessionIs(on, () => now)
@@ -74,6 +76,7 @@ test('a hot reload or a compaction keeps the totals; a cleared conversation coun
 
 test('totals an earlier version counted from load are replaced by the transcript’s', async ($, on) => {
   mock.clock(on, { now: NOW })
+  storeHolds(on, CLASSIC_LAYOUT)
   usageIs(on, 21, 38, 12)
   sessionIs(on, () => ({ id: 's1', transcriptPath: `${DIR}/s1.jsonl` }))
   filesAre(on, { [`${DIR}/s1.jsonl`]: `${said('msg_1', 1, 100_000, 3_000, 1_000)}\n` })
@@ -94,6 +97,7 @@ test('totals an earlier version counted from load are replaced by the transcript
 
 test('a tally v0.2 kept, without prompts or working time, is read again from the transcript', async ($, on) => {
   mock.clock(on, { now: NOW })
+  storeHolds(on, CLASSIC_LAYOUT)
   usageIs(on, 21, 38, 12)
   sessionIs(on, () => ({ id: 's1', transcriptPath: `${DIR}/s1.jsonl` }))
   filesAre(on, { [`${DIR}/s1.jsonl`]: `${said('msg_1', 1, 100_000, 3_000, 1_000)}\n` })
@@ -114,6 +118,7 @@ test('a tally v0.2 kept, without prompts or working time, is read again from the
 
 test('a transcript over 4 MiB is read in pieces, a row cut between two pieces counted once', async ($, on) => {
   mock.clock(on, { now: NOW })
+  storeHolds(on, CLASSIC_LAYOUT)
   usageIs(on, 21, 38, 12)
   sessionIs(on, () => ({ id: 's1', transcriptPath: `${DIR}/s1.jsonl` }))
   const PIECE = 4 * 1024 * 1024
@@ -136,6 +141,7 @@ test('a transcript over 4 MiB is read in pieces, a row cut between two pieces co
 
 test('no transcript yet (a new session) or none on this machine: turns still add up from 0', async ($, on) => {
   mock.clock(on, { now: NOW })
+  storeHolds(on, CLASSIC_LAYOUT)
   usageIs(on, 21, 38, 12)
   let now = { id: 's1', transcriptPath: `${DIR}/s1.jsonl` } // not written before the first message
   sessionIs(on, () => now)

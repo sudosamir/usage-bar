@@ -44,6 +44,19 @@ export const usageIs = (
     },
   }))
 
+/** The items most tests draw: context, tokens and both limits with their resets and the pace. */
+export const CLASSIC = ['ctx', 'tokens', 'five', 'fiveReset', 'pace', 'seven', 'sevenReset'] as const
+/** Every item, in the mod's first order. */
+export const ALL_ITEMS = ['ctx', 'tokens', 'five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'time', 'worked', 'prompts', 'edits', 'branch', 'clock', 'last', 'cost', 'agents', 'mcp', 'tools'] as const
+/** A whole saved layout with CLASSIC on and every other item off, so nothing is filled in from the default. */
+export const CLASSIC_LAYOUT = ALL_ITEMS.map(id => ({ id, on: (CLASSIC as readonly string[]).includes(id) }))
+
+/** Stands for the mod's own saved `layout` state: the bar shows these items (a test of a figure, not of the default). */
+export const layoutIs = (on: On, ids: readonly string[] = CLASSIC) =>
+  on('state.get', (_, e, next) =>
+    (e as { key: string }).key === 'layout' ? ({ value: { value: ids.map(id => ({ id, on: true })), version: 1 } } as never) : next(e),
+  )
+
 /** A `turn.complete` input with that turn's usage. */
 export const turn = (input: number, cacheRead: number, cacheWrite: number, output: number, agentId?: string) => ({
   answer: 'ok',

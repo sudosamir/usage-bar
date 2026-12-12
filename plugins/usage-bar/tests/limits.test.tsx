@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { BAND, NOW, sessionIs, usageIs } from './kit'
+import { BAND, layoutIs, NOW, sessionIs, usageIs } from './kit'
 
 // Limit details: the 7d window's reset, and the 5h pace, the current rate carried to the window's end.
 
@@ -10,6 +10,7 @@ const at = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString()
 /** The band in a wide panel with these limits. */
 const band = async ([$, on]: Parameters<TestBody>, five: number | undefined, fiveResets: string) => {
   mock.clock(on, { now: NOW })
+  layoutIs(on)
   usageIs(on, 21, five, 12, { five: fiveResets })
   return $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 200 } })
 }
@@ -107,8 +108,9 @@ test('the 5h usage and its reset are two items: either can be ticked off or move
   let texts = (await ui.findAll({ type: 'Text' })).map(found => found.text)
   expect(texts).toContain('2h 14m')
   expect(texts).not.toContain('5h')
-  // Moved before the usage it came from; the items the saved list lacks come after their neighbours in the first order.
-  expect(texts.filter(text => ['ctx', '↑', 'resets', '5h', 'pace', '7d'].includes(text))).toEqual(['ctx', '↑', 'resets', 'pace', '7d', 'resets'])
+  // Moved before the usage it came from; the items the saved list lacks come after their neighbours in the first order,
+  // shown or not as in the default (the pace: shown; the 7d usage and reset: not).
+  expect(texts.filter(text => ['ctx', '↑', 'resets', '5h', 'pace', '7d'].includes(text))).toEqual(['ctx', '↑', 'resets', 'pace'])
 
   saved = [{ id: 'fiveReset', on: false }]
   await $.session.start({ cwd: '/w', surface: 'vscode', isInteractive: true })
@@ -129,14 +131,15 @@ test('a saved layout without the 5h reset gets it right after the 5h usage, not 
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 200 } })
   const texts = (await ui.findAll({ type: 'Text' })).map(found => found.text)
   const firsts = texts.filter(text => ['7d', '5h', 'resets', 'ctx', '↑', 'pace'].includes(text))
-  expect(firsts).toEqual(['7d', 'resets', '5h', 'resets', 'ctx', '↑', 'pace'])
+  // The 5h reset, on by default, comes in right after the 5h usage; the 7d reset, off by default, stays off.
+  expect(firsts).toEqual(['7d', '5h', 'resets', 'ctx', '↑', 'pace'])
   await ui.unmount()
 })
 
-test('the 7d usage and its reset are two items too; a saved layout gets the reset right after the 7d usage', async ($, on) => {
+test('the 7d usage and its reset are two items too: either can be shown alone', async ($, on) => {
   mock.clock(on, { now: NOW })
   usageIs(on, 21, 38, 12)
-  let saved: unknown = ['seven', 'ctx'].map(id => ({ id, on: true }))
+  let saved: unknown = ['seven', 'sevenReset', 'ctx'].map(id => ({ id, on: true }))
   on('store.get', () => ({ value: saved }))
   sessionIs(on, () => ({ id: 's1', transcriptPath: '' }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -148,7 +151,10 @@ test('the 7d usage and its reset are two items too; a saved layout gets the rese
   const texts = (await ui.findAll({ type: 'Text' })).map(found => found.text)
   expect(texts.slice(0, 5)).toEqual(['7d', '12%', '│', 'resets', '3d 4h'])
 
-  saved = [{ id: 'seven', on: false }]
+  saved = [
+    { id: 'seven', on: false },
+    { id: 'sevenReset', on: true },
+  ]
   await $.session.start({ cwd: '/w', surface: 'vscode', isInteractive: true })
   expect(await keys()).toEqual(['sevenReset'])
   await ui.unmount()
