@@ -52,13 +52,13 @@ const ITEM_NAMES: Readonly<Record<ItemId, string>> = {
 }
 /** What each item looks like on the bar, beside its name in the ⚙ pane. */
 const ITEM_SAMPLES: Readonly<Record<ItemId, string>> = {
-  ctx: '1M ctx 21%',
+  ctx: 'ctx 21%',
   tokens: '↑ 8.1M ↓ 77k',
   five: '5h ▬▬ 58%',
-  fiveReset: 'resets 2h 14m',
+  fiveReset: '↻ 2h 14m',
   pace: 'pace 54%',
   seven: '7d 27%',
-  sevenReset: 'resets 2d 23h',
+  sevenReset: '↻ 2d 23h',
   time: 'session 2h 14m',
   worked: 'worked 50m',
   prompts: '19 prompts',
@@ -264,11 +264,8 @@ const compact = (n: number): string => {
   return String(Math.round(n))
 }
 
-/** How much of each figure the row shows. */
+/** How much of each figure the row shows. Separators always have one space each side, resets always read `↻ 2h 14m`. */
 type Detail = {
-  /** Cells between a figure and a separator. */
-  readonly gap: number
-  readonly resetsWord: boolean
   /** The 7d reset item (the 5h one stays: it is the one that runs out within a day). Dropped, it leaves the row. */
   readonly sevenReset: boolean
   /** Token totals in full (12,614,230), or compact (12.6M). */
@@ -279,13 +276,11 @@ type Detail = {
 
 /** From most to least: each step drops the detail missed least. The band draws the first step that fits. */
 const STEPS: readonly Detail[] = [
-  { gap: 2, resetsWord: true, sevenReset: true, exact: true, ctxWord: true, gauge: true },
-  { gap: 1, resetsWord: true, sevenReset: true, exact: true, ctxWord: true, gauge: true },
-  { gap: 1, resetsWord: false, sevenReset: true, exact: true, ctxWord: true, gauge: true },
-  { gap: 1, resetsWord: false, sevenReset: false, exact: true, ctxWord: true, gauge: true },
-  { gap: 1, resetsWord: false, sevenReset: false, exact: false, ctxWord: true, gauge: true },
-  { gap: 1, resetsWord: false, sevenReset: false, exact: false, ctxWord: false, gauge: true },
-  { gap: 1, resetsWord: false, sevenReset: false, exact: false, ctxWord: false, gauge: false },
+  { sevenReset: true, exact: true, ctxWord: true, gauge: true },
+  { sevenReset: false, exact: true, ctxWord: true, gauge: true },
+  { sevenReset: false, exact: false, ctxWord: true, gauge: true },
+  { sevenReset: false, exact: false, ctxWord: false, gauge: true },
+  { sevenReset: false, exact: false, ctxWord: false, gauge: false },
 ]
 
 /** The steps for the `numbers` setting: `full` and `compact` fix the token totals' form, `auto` lets the width pick. */
@@ -327,10 +322,10 @@ const GLYPHS: Room = { pie: 1, gauge: 5 }
 
 /** Cells each part of the row takes. */
 const partCells = (f: Figures, d: Detail, room: Room): Record<ItemId, number> => ({
-  ctx: room.pie + 1 + (d.ctxWord ? 4 + (f.window === '' ? 0 : f.window.length + 1) : 0) + f.ctx.length,
+  ctx: room.pie + 1 + (d.ctxWord ? 4 : 0) + f.ctx.length,
   tokens: 5 + (d.exact ? withCommas(f.input) : compact(f.input)).length + (d.exact ? withCommas(f.output) : compact(f.output)).length,
   five: 3 + (f.hasGauge && d.gauge ? room.gauge + 1 : 0) + f.five.length,
-  fiveReset: (d.resetsWord ? 7 : 1) + (f.reset ?? '—').length,
+  fiveReset: 2 + (f.reset ?? '—').length,
   pace: f.pace.word.length + 1 + f.pace.value.length,
   time: 8 + f.time.length,
   worked: 7 + f.worked.length,
@@ -344,12 +339,12 @@ const partCells = (f: Figures, d: Detail, room: Room): Record<ItemId, number> =>
   mcp: f.mcp === null ? 1 : f.mcp.total === 0 ? 6 : 4 + `${f.mcp.working}/${f.mcp.total}`.length,
   tools: String(f.tools).length + 6,
   seven: 3 + f.seven.length,
-  sevenReset: (d.resetsWord ? 7 : 1) + (f.sevenReset ?? '—').length,
+  sevenReset: 2 + (f.sevenReset ?? '—').length,
 })
 
-/** Cells a row takes: its parts, and between two a separator with a gap each side. */
-const rowCells = (parts: readonly number[], d: Detail): number =>
-  parts.length === 0 ? 0 : parts.reduce((sum, cells) => sum + cells, 0) + (parts.length - 1) * (1 + 2 * d.gap)
+/** Cells a row takes: its parts, and between two a separator with a space each side. */
+const rowCells = (parts: readonly number[], _d: Detail): number =>
+  parts.length === 0 ? 0 : parts.reduce((sum, cells) => sum + cells, 0) + (parts.length - 1) * 3
 
 /** Cells the ⚙ takes at the first row's end, with its gap. */
 const GEAR_CELLS = 3
@@ -847,7 +842,7 @@ export const register: Register = (on, options) => {
     const pace = paceOf(five, now, settings)
 
     const figures: Figures = {
-      // The window's size (1M, 200k): the % is of the whole window, not of the room before auto-compact.
+      // The window's size (1M, 200k), for the details: the % is of the whole window, not of the room before auto-compact.
       window: usage.context.window > 0 ? compact(usage.context.window) : '',
       ctx: ctx === undefined ? '—' : `${ctx}%`,
       input: used.input,
@@ -982,7 +977,7 @@ export const register: Register = (on, options) => {
     )
     /** One row of parts, a separator between two; the first row ends with the ⚙, pushed to the right. */
     const row = (key: string, parts: readonly JSX.Element[], hasGear: boolean) => (
-      <Box key={key} flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={d.gap}>
+      <Box key={key} flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>
         {parts.flatMap((part, i) => (i === 0 ? [part] : [bar(), part]))}
         {hasGear ? [<Box key="spacer" flexGrow={1} />, gear()] : []}
       </Box>
@@ -1001,10 +996,10 @@ export const register: Register = (on, options) => {
         <Text dimColor>{label}</Text>
       </Button>
     )
-    /** A reset's mark (the place to click) and time: "resets 2h 14m", or "↻2h 14m" where the word doesn't fit. */
+    /** A reset's mark (the place to click) and time: `↻ 2h 14m`. */
     const countdown = (id: ItemId, time: string | null) => [
-      tap(id, d.resetsWord ? 'resets' : '↻'),
-      ...(d.resetsWord ? [sp] : []),
+      tap(id, '↻'),
+      sp,
       time === null ? dash : <Text tabular color="cyan">{time}</Text>,
     ]
 
@@ -1013,7 +1008,6 @@ export const register: Register = (on, options) => {
       ctx: () => [
         picture(pie(ctx, color(ctx)), `Context ${ctx ?? 0}% used`, 15, 15, pieGlyph(ctx), color(ctx)),
         sp,
-        ...(d.ctxWord && figures.window !== '' ? [<Text dimColor>{figures.window}</Text>, sp] : []),
         ...(d.ctxWord ? [tap('ctx', 'ctx'), sp] : []),
         <Text bold tabular color={color(ctx).text}>{figures.ctx}</Text>,
       ],

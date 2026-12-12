@@ -15,9 +15,13 @@ test('VS Code: context, tokens summed over turns and agents, the 5h and 7d limit
 
   const ctx = await ui.find({ type: 'Text', text: '21%' })
   expect(ctx?.props.color).toBe('green')
-  // The window's size before "ctx": the % is of the whole window, not of the room left before auto-compact.
+  // The window's size is in the context item's details, not on the bar, where it took room.
   const texts = (await ui.findAll({ type: 'Text' })).map(found => found.text)
-  expect(texts.slice(0, 2)).toEqual(['200k', 'ctx'])
+  expect(texts[0]).toBe('ctx')
+  expect(texts).not.toContain('200k')
+  await ui.press({ key: 'item-ctx' })
+  expect((await ui.findAll({ type: 'Text' })).map(found => found.text).join(' ')).toMatch(/of the 200k window/)
+  await ui.press({ key: 'item-ctx' })
   expect(await shownTokens(ui)).toEqual(['118,829', '1,592'])
   expect((await ui.find({ type: 'Text', text: '38%' }))?.props.color).toBe('green')
   expect(await ui.find({ type: 'Text', text: '2h 14m' })).toBeDefined()
