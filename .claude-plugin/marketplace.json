@@ -1,0 +1,14 @@
+{
+  "name": "usage-bar",
+  "owner": {
+    "name": "sudosamir.com"
+  },
+  "description": "usage-bar: your Claude usage at a glance, in a row above the prompt of the VS Code Claude panel",
+  "plugins": [
+    {
+      "name": "usage-bar",
+      "source": "./plugins/usage-bar",
+      "description": "A row above the prompt: context, tokens, 5h/7d limits with resets and pace, cost estimate, session time, prompts, tool calls, MCP and more. Pick and order the items in its ⚙ pane; click one for details."
+    }
+  ]
+}

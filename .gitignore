@@ -1,0 +1,10 @@
+# Written by Claude Code when it loads the mod (API typings for the editor)
+**/.claude-plugin/types/
+# Personal Claude Code settings
+.claude/settings.local.json
+# Editors and OS
+.DS_Store
+*.swp
+*~
+*.log
+node_modules/
