@@ -1,0 +1,83 @@
+/**
+ * What the session has done so far: read from its transcript files when the mod loads into it, then added as it goes.
+ * Tokens count the main loop and subagents; prompts and working time the main loop alone.
+ */
+export type Tally = {
+  /** The session these totals are for; another id (a resume, a /clear) means they are read again. */
+  session: string
+  /** Input tokens, cache reads and cache writes included. */
+  input: number
+  /** Output tokens. */
+  output: number
+  /** Prompts the person sent: typed, or a suggestion taken; not commands, tool results or answers to Claude's questions. */
+  prompts: number
+  /** Milliseconds Claude spent on the main loop's turns. */
+  workedMs: number
+  /** The main loop's last turn, in milliseconds; null before the first. */
+  lastTurnMs: number | null
+  /** Lines Claude's edits added and removed (Edit, Write; subagents' too). */
+  added: number
+  removed: number
+  /** The files those edits touched, each once. */
+  files: string[]
+  /** Tool calls by tool name, main loop and subagents. */
+  tools: Record<string, number>
+}
+
+/** The git state of the session's folder, as `$.vcs` tells it. */
+export type Repo = {
+  /** False until asked once. */
+  known: boolean
+  isRepo: boolean
+  /** The branch, or a detached head's short revision. */
+  label: string
+  /** Changes not committed, untracked files included. */
+  dirty: boolean
+}
+
+/** An item the bar can show. */
+export type ItemId =
+  | 'ctx'
+  | 'tokens'
+  | 'five'
+  | 'fiveReset'
+  | 'pace'
+  | 'seven'
+  | 'sevenReset'
+  | 'time'
+  | 'worked'
+  | 'prompts'
+  | 'edits'
+  | 'branch'
+  | 'clock'
+  | 'last'
+  | 'cost'
+  | 'agents'
+  | 'mcp'
+  | 'tools'
+
+/** The bar's items in the order shown, each on or off: what the ⚙ pane sets, kept across sessions in `$.store`. */
+export type Layout = readonly { readonly id: ItemId; readonly on: boolean }[]
+
+declare module 'claude-code' {
+  interface PluginState {
+    'usage-bar': {
+      /**
+       * Kept under a shape tag: v0.1.0 stored tokens counted from load, without `session`; v0.2 had no prompts or
+       * working time; v0.3's first had no edits or last turn; v0.4 had prompt-cache fields and no tool counts. A tally of an older shape is declined and read
+       * again from the transcript.
+       */
+      tokens: Shaped<Tally>
+      /** Bumped to redraw: by each usage measurement and every 15 seconds for the countdowns and the clock. */
+      tick: number
+      /** The ⚙ pane's choice, loaded from `$.store` at session start. */
+      layout: Layout
+      /** The folder's branch and changes, asked at start, after each turn and once a minute while shown. */
+      repo: Repo
+      /** The item selected in the ⚙ pane's "On the bar" list, which its toolbar moves or removes; '' for none. */
+      selected: string
+      /** The bar item whose details show under the bar ('' for none). */
+      details: string
+    }
+  }
+}

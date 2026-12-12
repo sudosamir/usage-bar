@@ -1,0 +1,53 @@
+{
+  "name": "usage-bar",
+  "version": "0.5.0",
+  "description": "A row above the prompt with your Claude usage: context, tokens, 5h/7d limits with resets and pace, cost estimate, session time, prompts, tool calls, MCP and more; pick and order the items in its ⚙ pane",
+  "author": {
+    "name": "sudosamir.com",
+    "url": "https://sudosamir.com"
+  },
+  "homepage": "https://github.com/sudosamir9/usage-bar",
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "warn_at": {
+      "type": "number",
+      "title": "Yellow from (%)",
+      "description": "A figure turns yellow from this %.",
+      "default": 60,
+      "min": 1,
+      "max": 100
+    },
+    "alert_at": {
+      "type": "number",
+      "title": "Red from (%)",
+      "description": "A figure turns red from this %.",
+      "default": 80,
+      "min": 1,
+      "max": 100
+    },
+    "numbers": {
+      "type": "string",
+      "title": "Token numbers",
+      "description": "auto: in full (12,614,230) while the panel has room, else compact (12.6M). full: always in full. compact: always compact.",
+      "options": [
+        "auto",
+        "full",
+        "compact"
+      ],
+      "default": "auto"
+    },
+    "terminal": {
+      "type": "boolean",
+      "title": "Show in the terminal too",
+      "description": "Off: the row shows in VS Code and the desktop app only, so a custom statusLine keeps the terminal.",
+      "default": false
+    },
+    "reset_alerts": {
+      "type": "boolean",
+      "title": "Toast when a limit resets",
+      "description": "Show a short notice when your 5-hour or 7-day usage limit resets while a session is open.",
+      "default": true
+    }
+  }
+}

@@ -1,0 +1,1219 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, PluginOptions, Register, SessionRateLimit } from 'claude-code'
+
+import type { ItemId, Layout, Repo, Tally } from '../types'
+
+// A row in the band above the prompt with the person's Claude usage: context, tokens, the 5h/7d limits and the items
+// they add in the ⚙ pane. Drawn in VS Code, the desktop app and mobile; in the terminal only when the person turns that
+// on, since a custom statusLine usually shows the same figures there.
+
+const EMPTY: Tally = {
+  session: '',
+  input: 0,
+  output: 0,
+  prompts: 0,
+  workedMs: 0,
+  lastTurnMs: null,
+  added: 0,
+  removed: 0,
+  files: [],
+  tools: {},
+}
+const tokens = atom({ plugin: 'usage-bar', key: 'tokens' } as const, EMPTY, {
+  // An older shape (see the contract in ../types) is declined and read again from the transcript.
+  shape: 'tally-6',
+})
+const selected = atom({ plugin: 'usage-bar', key: 'selected' } as const, '')
+const details = atom({ plugin: 'usage-bar', key: 'details' } as const, '')
+const repo = atom({ plugin: 'usage-bar', key: 'repo' } as const, { known: false, isRepo: false, label: '', dirty: false })
+const tick = atom({ plugin: 'usage-bar', key: 'tick' } as const, 0)
+
+/** The items the bar can show, in their first order, and their names in the ⚙ pane. */
+const ITEMS: readonly ItemId[] = ['ctx', 'tokens', 'five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'time', 'worked', 'prompts', 'edits', 'branch', 'clock', 'last', 'cost', 'agents', 'mcp', 'tools']
+const ITEM_NAMES: Readonly<Record<ItemId, string>> = {
+  ctx: 'Context window',
+  tokens: 'Tokens in / out',
+  five: '5-hour usage',
+  fiveReset: '5-hour reset',
+  pace: '5-hour pace',
+  seven: '7-day usage',
+  sevenReset: '7-day reset',
+  time: 'Session time',
+  worked: 'Claude’s working time',
+  prompts: 'Prompts you typed',
+  edits: 'Work done',
+  branch: 'Git branch',
+  clock: 'Clock',
+  last: 'Last turn',
+  cost: 'Cost estimate',
+  agents: 'Running agents',
+  mcp: 'MCP servers',
+  tools: 'Tool calls',
+}
+/** What each item looks like on the bar, beside its name in the ⚙ pane. */
+const ITEM_SAMPLES: Readonly<Record<ItemId, string>> = {
+  ctx: '1M ctx 21%',
+  tokens: '↑ 8.1M ↓ 77k',
+  five: '5h ▬▬ 58%',
+  fiveReset: 'resets 2h 14m',
+  pace: 'pace 54%',
+  seven: '7d 27%',
+  sevenReset: 'resets 2d 23h',
+  time: 'session 2h 14m',
+  worked: 'worked 50m',
+  prompts: '19 prompts',
+  edits: '+412 −87 9 files',
+  branch: '⎇ main*',
+  clock: '18:42',
+  last: 'last 1m 12s',
+  cost: 'est. $4.20',
+  agents: '2 agents',
+  mcp: 'MCP 3/4',
+  tools: '142 tools',
+}
+/** What each item does, shown under it when it is selected in the ⚙ pane: what it shows, how it counts, its colors. */
+const describe = (id: ItemId, s: Settings): string => {
+  const colors = `Green below ${s.warnAt}%, yellow from ${s.warnAt}%, red from ${s.alertAt}%.`
+  switch (id) {
+    case 'ctx':
+      return `How full the context window is: the share of the model's whole window (1M or 200k tokens) the conversation takes now. The pie fills as it grows; Claude Code compacts the conversation before it is full. ${colors}`
+    case 'tokens':
+      return 'Tokens this session, subagents included. ↑ is what Claude read: your prompts, files, tool results, and the conversation it re-reads on every call (mostly cheap cache reads). ↓ is what it wrote.'
+    case 'five':
+      return `Your 5-hour usage limit: how much of the current 5-hour window you have used, as a gauge and a %. Yellow from ${s.warnAt}%, red from ${s.alertAt}%.`
+    case 'fiveReset':
+      return 'When the current 5-hour window resets and your 5-hour usage starts again from 0.'
+    case 'pace':
+      return 'Where your 5-hour usage ends up if you keep working at your average rate so far in this window. In red, "limit in 1h 20m": at that rate you hit the limit before the reset. A dash in the first 10 minutes.'
+    case 'seven':
+      return `Your weekly usage limit: how much of the current 7-day window you have used. ${colors}`
+    case 'sevenReset':
+      return 'When the 7-day window resets. In a narrow panel it is the first item to hide.'
+    case 'time':
+      return 'How long ago this session began. A chat reopened from History counts from its first day; /clear starts it over.'
+    case 'worked':
+      return 'How long Claude has spent working on your prompts this session: its turns added up, not the idle time between them.'
+    case 'prompts':
+      return 'How many prompts you sent this session. Slash commands, tool results and your answers to Claude’s questions don’t count.'
+    case 'edits':
+      return 'Lines Claude’s edits added (+, green) and removed (−, red) this session, and how many files they touched. Counts its Edit and Write tools, not files changed by shell commands.'
+    case 'branch':
+      return 'The git branch of this session’s folder. A yellow * means uncommitted changes. Checked after each turn and once a minute.'
+    case 'clock':
+      return 'The current local time.'
+    case 'last':
+      return 'How long Claude’s last turn took, from your prompt to its final answer.'
+    case 'cost':
+      return 'Claude Code’s estimate of what this session would cost at API prices, the figure /cost shows. Not a bill: on a subscription you pay your plan.'
+    case 'mcp':
+      return 'Your MCP servers (connected tools such as GitHub or Slack): how many work, out of those set up. Yellow while one has failed, waits for sign-in or is still connecting; click it on the bar to see which.'
+    case 'tools':
+      return 'How many tool calls Claude made this session (reading files, running commands, editing…), subagents included. Click it on the bar for the most used tools.'
+    case 'agents':
+      return 'How many subagents are working right now. Click it on the bar to see what each one is doing.'
+  }
+}
+
+/** The ⚙ pane's groups for the items to add, each item in one. */
+const GROUPS: readonly (readonly [string, readonly ItemId[]])[] = [
+  ['Limits', ['five', 'fiveReset', 'pace', 'seven', 'sevenReset']],
+  ['Context', ['ctx', 'tokens', 'cost']],
+  ['Session', ['time', 'worked', 'prompts', 'last']],
+  ['Work', ['edits', 'branch', 'agents', 'tools']],
+  ['Other', ['mcp', 'clock']],
+]
+/** One-click layouts in the ⚙ pane: these items on, in this order; every other item off. */
+const PRESETS: readonly (readonly [string, string, readonly ItemId[]])[] = [
+  ['minimal', 'Minimal', ['ctx', 'five', 'fiveReset']],
+  ['limits', 'Limits', ['five', 'fiveReset', 'pace', 'seven', 'sevenReset']],
+  ['session', 'Session', ['ctx', 'tokens', 'time', 'worked', 'prompts', 'last', 'cost']],
+  ['everything', 'Everything', ITEMS],
+]
+const preset = (ids: readonly ItemId[]) => (list: Layout): Layout => [
+  ...ids.map(id => ({ id, on: true })),
+  ...list.filter(item => !ids.includes(item.id)).map(item => ({ ...item, on: false })),
+]
+
+/** Shown until the person says otherwise: the limits and the context; the rest waits to be ticked, so the row stays short. */
+const SHOWN_FIRST: ReadonlySet<ItemId> = new Set(['ctx', 'tokens', 'five', 'fiveReset', 'pace', 'seven', 'sevenReset'])
+const isItem = (value: unknown): value is ItemId => ITEMS.includes(value as ItemId)
+const DEFAULT_LAYOUT: Layout = ITEMS.map(id => ({ id, on: SHOWN_FIRST.has(id) }))
+const layout = atom({ plugin: 'usage-bar', key: 'layout' } as const, DEFAULT_LAYOUT)
+
+/**
+ * A saved layout made whole for this version: entries it doesn't know (an item from another version) and repeats
+ * are dropped, and items it lacks are added after the item that comes before them in the first order (an item split
+ * in two keeps its halves together), shown or not as in the first layout.
+ */
+const layoutOf = (stored: unknown): Layout => {
+  const seen = new Set<ItemId>()
+  const items: { id: ItemId; on: boolean }[] = []
+  for (const entry of Array.isArray(stored) ? (stored as unknown[]) : []) {
+    const { id, on } = (entry ?? {}) as { id?: unknown; on?: unknown }
+    if (isItem(id) && !seen.has(id)) {
+      seen.add(id)
+      items.push({ id, on: on !== false })
+    }
+  }
+  ITEMS.forEach((id, i) => {
+    if (seen.has(id)) return
+    const before = ITEMS.slice(0, i).reverse().find(earlier => seen.has(earlier))
+    items.splice(before === undefined ? 0 : items.findIndex(item => item.id === before) + 1, 0, { id, on: SHOWN_FIRST.has(id) })
+    seen.add(id)
+  })
+  return items
+}
+
+/** The item off the bar; its place among the items not shown doesn't matter. */
+const removed = (list: Layout, id: ItemId): Layout => list.map(item => (item.id === id ? { ...item, on: false } : item))
+
+/** The item on the bar, after the last item shown. */
+const added = (list: Layout, id: ItemId): Layout => {
+  const rest = list.filter(item => item.id !== id)
+  const after = rest.reduce((last, item, i) => (item.on ? i : last), -1)
+  return [...rest.slice(0, after + 1), { id, on: true }, ...rest.slice(after + 1)]
+}
+
+/** The item first among those shown. */
+const toTop = (list: Layout, id: ItemId): Layout => {
+  const item = list.find(entry => entry.id === id)
+  return item === undefined ? list : [item, ...list.filter(entry => entry.id !== id)]
+}
+
+/** The item swapped with the next shown item before (-1) or after (1) it: items not shown are passed over. */
+const moved = (list: Layout, id: ItemId, by: -1 | 1): Layout => {
+  const from = list.findIndex(item => item.id === id)
+  let to = from + by
+  while (list[to] !== undefined && !list[to]!.on) to += by
+  const a = list[from]
+  const b = list[to]
+  if (a === undefined || b === undefined) return list
+  const copy = [...list]
+  copy[from] = b
+  copy[to] = a
+  return copy
+}
+
+/** The ⚙ pane's id. */
+const PANE = 'usage-bar'
+
+/**
+ * A level's colors. Text takes an ANSI color name, which the VS Code panel paints from the theme's own terminal
+ * colors (kept readable), so it suits light and dark themes alike. The pie and the gauge are SVG images, which can't
+ * read the theme: they carry the mockup's color for a dark panel and a darker one under a light color scheme.
+ */
+type Level = { readonly text: string; readonly dark: string; readonly light: string }
+
+/** Grey for the pie's ring, the gauge's track and figures not known yet: 3.5:1 on white, 4.8:1 on #1f1f1f. */
+const GREY = '#8a8a8a'
+const GREEN: Level = { text: 'green', dark: '#3cdc82', light: '#1a8f4c' }
+const YELLOW: Level = { text: 'yellow', dark: '#f5c211', light: '#a06f00' }
+const RED: Level = { text: 'red', dark: '#ff5050', light: '#d42a2a' }
+const UNKNOWN: Level = { text: 'gray', dark: GREY, light: GREY }
+
+/** The person's settings: `userConfig` in plugin.json, rows in /config. */
+type Settings = {
+  /** Yellow from this %, red from `alertAt` (60 and 80, as the terminal status line). */
+  readonly warnAt: number
+  readonly alertAt: number
+  readonly numbers: 'auto' | 'full' | 'compact'
+  readonly terminal: boolean
+  /** A toast when the 5h or 7d limit resets. */
+  readonly resetAlerts: boolean
+}
+
+/** The settings from the engine's `options` (defaults filled in there; any other value falls back here). */
+const settingsOf = (options: PluginOptions): Settings => {
+  const flag = (key: string, fallback: boolean): boolean => {
+    const value = options[key]
+    return typeof value === 'boolean' ? value : fallback
+  }
+  const percent = (key: string, fallback: number): number => {
+    const value = options[key]
+    return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+  }
+  const numbers = options.numbers
+  return {
+    warnAt: percent('warn_at', 60),
+    alertAt: percent('alert_at', 80),
+    numbers: numbers === 'full' || numbers === 'compact' ? numbers : 'auto',
+    terminal: flag('terminal', false),
+    resetAlerts: flag('reset_alerts', true),
+  }
+}
+
+/** Green below `warnAt`, yellow below `alertAt`, red from there. */
+const level = (percent: number | undefined, s: Settings): Level =>
+  percent === undefined ? UNKNOWN : percent >= s.alertAt ? RED : percent >= s.warnAt ? YELLOW : GREEN
+
+const withCommas = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+
+/** 12,614,230 → 12.6M: three figures at most; a value that rounds up to the next unit takes it (999,700 → 1M). */
+const compact = (n: number): string => {
+  for (const [size, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'k']] as const) {
+    if (n >= size * 0.9995) {
+      const value = n / size
+      return `${value < 99.95 ? Number(value.toFixed(1)) : Math.round(value)}${unit}`
+    }
+  }
+  return String(Math.round(n))
+}
+
+/** How much of each figure the row shows. */
+type Detail = {
+  /** Cells between a figure and a separator. */
+  readonly gap: number
+  readonly resetsWord: boolean
+  /** The 7d reset item (the 5h one stays: it is the one that runs out within a day). Dropped, it leaves the row. */
+  readonly sevenReset: boolean
+  /** Token totals in full (12,614,230), or compact (12.6M). */
+  readonly exact: boolean
+  readonly ctxWord: boolean
+  readonly gauge: boolean
+}
+
+/** From most to least: each step drops the detail missed least. The band draws the first step that fits. */
+const STEPS: readonly Detail[] = [
+  { gap: 2, resetsWord: true, sevenReset: true, exact: true, ctxWord: true, gauge: true },
+  { gap: 1, resetsWord: true, sevenReset: true, exact: true, ctxWord: true, gauge: true },
+  { gap: 1, resetsWord: false, sevenReset: true, exact: true, ctxWord: true, gauge: true },
+  { gap: 1, resetsWord: false, sevenReset: false, exact: true, ctxWord: true, gauge: true },
+  { gap: 1, resetsWord: false, sevenReset: false, exact: false, ctxWord: true, gauge: true },
+  { gap: 1, resetsWord: false, sevenReset: false, exact: false, ctxWord: false, gauge: true },
+  { gap: 1, resetsWord: false, sevenReset: false, exact: false, ctxWord: false, gauge: false },
+]
+
+/** The steps for the `numbers` setting: `full` and `compact` fix the token totals' form, `auto` lets the width pick. */
+const stepsFor = (numbers: Settings['numbers']): readonly Detail[] =>
+  numbers === 'auto' ? STEPS : STEPS.map(d => ({ ...d, exact: numbers === 'full' }))
+
+/** The figures a drawing shows, the percentages as their text (`23%`, or `—` before the first reply). */
+type Figures = {
+  window: string
+  ctx: string
+  input: number
+  output: number
+  five: string
+  hasGauge: boolean
+  reset: string | null
+  pace: Pace
+  seven: string
+  sevenReset: string | null
+  time: string
+  worked: string
+  prompts: number
+  edits: { added: string; removed: string; files: string }
+  branch: { label: string; dirty: boolean }
+  clock: string
+  last: string
+  cost: string
+  agents: number
+  mcp: { working: number; total: number } | null
+  tools: number
+}
+
+/**
+ * Cells the pictures take. A character counts as one cell (the width of `0`, which `bodyColumns` counts in). The
+ * pie and gauge images are 15 and 46 CSS pixels, about 2 and 7 cells; in the terminal they are 1 and 5 glyphs.
+ */
+type Room = { readonly pie: number; readonly gauge: number }
+const IMAGES: Room = { pie: 2, gauge: 7 }
+const GLYPHS: Room = { pie: 1, gauge: 5 }
+
+/** Cells each part of the row takes. */
+const partCells = (f: Figures, d: Detail, room: Room): Record<ItemId, number> => ({
+  ctx: room.pie + 1 + (d.ctxWord ? 4 + (f.window === '' ? 0 : f.window.length + 1) : 0) + f.ctx.length,
+  tokens: 5 + (d.exact ? withCommas(f.input) : compact(f.input)).length + (d.exact ? withCommas(f.output) : compact(f.output)).length,
+  five: 3 + (f.hasGauge && d.gauge ? room.gauge + 1 : 0) + f.five.length,
+  fiveReset: (d.resetsWord ? 7 : 1) + (f.reset ?? '—').length,
+  pace: f.pace.word.length + 1 + f.pace.value.length,
+  time: 8 + f.time.length,
+  worked: 7 + f.worked.length,
+  prompts: String(f.prompts).length + 1 + promptsWord(f.prompts).length,
+  edits: f.edits.added.length + 1 + f.edits.removed.length + 1 + f.edits.files.length,
+  branch: 2 + f.branch.label.length + (f.branch.dirty ? 1 : 0),
+  clock: f.clock.length,
+  last: 5 + f.last.length,
+  cost: 5 + f.cost.length,
+  agents: f.agents === 0 ? 9 : agentsText(f.agents).length,
+  mcp: f.mcp === null ? 1 : f.mcp.total === 0 ? 6 : 4 + `${f.mcp.working}/${f.mcp.total}`.length,
+  tools: String(f.tools).length + 6,
+  seven: 3 + f.seven.length,
+  sevenReset: (d.resetsWord ? 7 : 1) + (f.sevenReset ?? '—').length,
+})
+
+/** Cells a row takes: its parts, and between two a separator with a gap each side. */
+const rowCells = (parts: readonly number[], d: Detail): number =>
+  parts.length === 0 ? 0 : parts.reduce((sum, cells) => sum + cells, 0) + (parts.length - 1) * (1 + 2 * d.gap)
+
+/** Cells the ⚙ takes at the first row's end, with its gap. */
+const GEAR_CELLS = 3
+
+/**
+ * Packs the items into rows of `columns` cells, each row as full as it goes (the first keeps room for the ⚙): the
+ * fewest rows at that detail. An item wider than a row gets one of its own, and wraps inside it.
+ */
+const pack = (cells: Readonly<Record<ItemId, number>>, items: readonly ItemId[], d: Detail, columns: number): ItemId[][] => {
+  const rows: ItemId[][] = []
+  let row: ItemId[] = []
+  let room = columns - GEAR_CELLS
+  for (const item of items) {
+    const width = rowCells([...row, item].map(id => cells[id]), d)
+    if (row.length > 0 && width > room) {
+      rows.push(row)
+      row = []
+      room = columns
+    }
+    row.push(item)
+  }
+  if (row.length > 0) rows.push(row)
+  return rows
+}
+
+/**
+ * How the band lays out the items shown in `columns` cells: as few rows as it can, and in those rows the most detail
+ * that fits. One row at any detail beats two, since the chat panel's height is scarce. A band not measured yet
+ * (0 columns) shows everything on one row.
+ */
+const fit = (
+  f: Figures,
+  columns: number,
+  shown: readonly ItemId[],
+  room: Room,
+  steps: readonly Detail[],
+): { rows: ItemId[][]; detail: Detail } => {
+  const most = steps[0] ?? STEPS[0]!
+  if (columns <= 0 || shown.length === 0) return { rows: [[...shown]], detail: most }
+  /** The items a detail keeps: a step that drops the 7d reset takes its item off the row. */
+  const keptBy = (d: Detail) => shown.filter(id => d.sevenReset || id !== 'sevenReset')
+  for (let count = 1; count <= shown.length; count++) {
+    for (const d of steps) {
+      const cells = partCells(f, d, room)
+      const rows = pack(cells, keptBy(d), d, columns)
+      const isWhole = rows.every((items, i) => rowCells(items.map(id => cells[id]), d) + (i === 0 ? GEAR_CELLS : 0) <= columns)
+      if (rows.length <= count && isWhole) return { rows, detail: d }
+    }
+  }
+  const least = steps[steps.length - 1] ?? most
+  return { rows: pack(partCells(f, least, room), keptBy(least), least, columns), detail: least }
+}
+
+const SVG = 'xmlns="http://www.w3.org/2000/svg"'
+
+/** Fills the shapes of class `f` with the level's color: the dark panel's, the light one's under a light scheme. */
+const paint = (color: Level): string =>
+  `<style>.f{fill:${color.dark}}@media (prefers-color-scheme: light){.f{fill:${color.light}}}</style>`
+
+/** A 16×16 pie: a ring with the used share filled from 12 o'clock. */
+const pie = (percent: number | undefined, color: Level): string => {
+  const p = Math.max(0, Math.min(100, percent ?? 0))
+  let wedge = ''
+  if (p >= 99.5) {
+    wedge = `<circle class="f" cx="8" cy="8" r="6.5" fill="${color.dark}"/>`
+  } else if (p > 0) {
+    const angle = (p / 100) * 2 * Math.PI
+    const x = (8 + 6.5 * Math.sin(angle)).toFixed(2)
+    const y = (8 - 6.5 * Math.cos(angle)).toFixed(2)
+    wedge = `<path class="f" d="M8 8V1.5A6.5 6.5 0 ${p > 50 ? 1 : 0} 1 ${x} ${y}z" fill="${color.dark}"/>`
+  }
+  return `<svg ${SVG} width="16" height="16" viewBox="0 0 16 16">${paint(color)}<circle cx="8" cy="8" r="6.5" fill="none" stroke="${GREY}" stroke-width="1.5"/>${wedge}</svg>`
+}
+
+/** A 46×8 gauge: a see-through grey track (dark grey on a dark panel, light grey on a light one), filled to the used share. */
+const gauge = (percent: number, color: Level): string => {
+  const width = ((Math.max(0, Math.min(100, percent)) / 100) * 46).toFixed(1)
+  return `<svg ${SVG} width="46" height="8" viewBox="0 0 46 8">${paint(color)}<rect width="46" height="8" rx="2" fill="${GREY}" fill-opacity="0.3"/><rect class="f" width="${width}" height="8" rx="2" fill="${color.dark}"/></svg>`
+}
+
+/** The terminal's pie: a glyph by the nearest quarter (○ ◔ ◑ ◕ ●), a quarter at least above 0 %. */
+const pieGlyph = (percent: number | undefined): string => {
+  const p = Math.max(0, Math.min(100, percent ?? 0))
+  return '○◔◑◕●'[p === 0 ? 0 : Math.max(1, Math.round(p / 25))] ?? '○'
+}
+
+/** The terminal's gauge, as `~/.claude/statusline.sh` draws it: 5 cells, █ per full fifth, one at least above 0 %. */
+const gaugeGlyphs = (percent: number): string => {
+  const filled = Math.min(5, Math.max(percent > 0 ? 1 : 0, Math.floor((percent * 5) / 100)))
+  return '█'.repeat(filled) + '░'.repeat(5 - filled)
+}
+
+const promptsWord = (n: number): string => (n === 1 ? 'prompt' : 'prompts')
+
+const agentsText = (n: number): string => `${n} ${n === 1 ? 'agent' : 'agents'}`
+
+/** US dollars: cents under $100, whole dollars from there. */
+const money = (usd: number): string => (usd < 100 ? `$${usd.toFixed(2)}` : `$${Math.round(usd)}`)
+
+/** An agent still at work: started, running, or waiting on the person. */
+const isAtWork = (status: string): boolean => status === 'running' || status === 'pending' || status === 'waiting'
+
+/** A length of time to the second: `42s`, `3m 12s`, and from an hour as a span (`1h 5m`). */
+const duration = (ms: number): string => {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
+  return span(s / 60)
+}
+
+/** The local time as `18:42`. */
+const clockOf = (now: number): string => {
+  const d = new Date(now)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/** The lines in a new file's content. */
+const linesIn = (content: string): number => (content === '' ? 0 : content.split('\n').length - (content.endsWith('\n') ? 1 : 0))
+
+/**
+ * What an edit tool's record changed: its file and the lines its patch added and removed (a new file's whole
+ * content when it has no patch). Undefined for any other record (a read, a command), and for an edit held for review.
+ */
+const changeOf = (record: unknown): { file: string; added: number; removed: number } | undefined => {
+  if (typeof record !== 'object' || record === null) return undefined
+  const r = record as { filePath?: unknown; structuredPatch?: unknown; type?: unknown; content?: unknown; staged?: unknown }
+  if (typeof r.filePath !== 'string' || !Array.isArray(r.structuredPatch) || r.staged === true) return undefined
+  let added = 0
+  let removed = 0
+  for (const hunk of r.structuredPatch as { lines?: unknown }[]) {
+    for (const line of Array.isArray(hunk?.lines) ? hunk.lines : []) {
+      if (typeof line !== 'string') continue
+      if (line.startsWith('+')) added++
+      else if (line.startsWith('-')) removed++
+    }
+  }
+  if (r.structuredPatch.length === 0 && r.type === 'create' && typeof r.content === 'string') added = linesIn(r.content)
+  return { file: r.filePath, added, removed }
+}
+
+/** The branch as drawn: its name (or a short revision), `no repo`, or a dash before git was asked. */
+const branchOf = (r: Repo): { label: string; dirty: boolean } =>
+  !r.known ? { label: '—', dirty: false } : r.isRepo ? { label: r.label, dirty: r.dirty } : { label: 'no repo', dirty: false }
+
+/** A tally with an edit's change added. */
+const withChange = (t: Tally, change: { file: string; added: number; removed: number }): Tally => ({
+  ...t,
+  added: t.added + change.added,
+  removed: t.removed + change.removed,
+  files: t.files.includes(change.file) ? t.files : [...t.files, change.file],
+})
+
+
+/** A span of minutes as `15m`, `2h 14m`, or `3d 4h` from a day up. */
+const span = (minutes: number): string => {
+  const m = Math.max(0, Math.round(minutes))
+  if (m >= 24 * 60) {
+    const hours = Math.round(m / 60)
+    return `${Math.floor(hours / 24)}d ${hours % 24}h`
+  }
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
+}
+
+const resetTime = (limit: SessionRateLimit | undefined): number => {
+  const at = limit?.resetsAt === undefined ? NaN : Date.parse(limit.resetsAt)
+  return Number.isFinite(at) ? at : NaN
+}
+
+/** Time until a window resets, as `2h 14m` or `3d 4h`; null without a reset time. */
+const untilReset = (limit: SessionRateLimit | undefined, now: number): string | null => {
+  const at = resetTime(limit)
+  return Number.isFinite(at) ? span((at - now) / 60_000) : null
+}
+
+/** The 5h pace as drawn: a word, a value and its level. */
+type Pace = { readonly word: string; readonly value: string; readonly tint: Level }
+
+const FIVE_HOURS = 5 * 60
+/** Before this many minutes of a window the rate is mostly noise: the pace shows a dash. */
+const PACE_AFTER = 10
+
+/**
+ * The 5h window at its current rate: the % it ends at (`pace 54%`), or, when that rate reaches 100 % before the
+ * reset, the time until it does (`limit in 2h 0m`). The window began 5 hours before its reset.
+ */
+const paceOf = (limit: SessionRateLimit | undefined, now: number, s: Settings): Pace => {
+  const unknown: Pace = { word: 'pace', value: '—', tint: UNKNOWN }
+  const at = resetTime(limit)
+  if (limit === undefined || !Number.isFinite(at)) return unknown
+  const used = limit.percentUsed
+  if (used >= 100) return { word: 'limit', value: 'reached', tint: RED }
+  const left = (at - now) / 60_000
+  const elapsed = FIVE_HOURS - left
+  if (elapsed < PACE_AFTER || left < 0) return unknown
+  const atReset = (used * FIVE_HOURS) / elapsed
+  if (atReset >= 100) return { word: 'limit in', value: span(((100 - used) * elapsed) / used), tint: RED }
+  const projected = Math.round(atReset)
+  return { word: 'pace', value: `${projected}%`, tint: level(projected, s) }
+}
+
+const windowOf = (limits: readonly SessionRateLimit[], kind: string): SessionRateLimit | undefined =>
+  limits.find(limit => limit.kind === kind)
+
+/** The most one `$.fs.read` returns: a transcript is read in pieces of this size. */
+const PIECE = 4 * 1024 * 1024
+
+/** Calls `onLine` with each line of a file, a line cut between two pieces joined first. */
+const eachLine = async ($: EngineInterface, path: string, onLine: (line: string) => void): Promise<void> => {
+  let rest = ''
+  for (let offset = 0; ; offset += PIECE) {
+    const piece = await $.fs.read(path, { offset, length: PIECE })
+    if (piece === '') break
+    const lines = (rest + piece).split('\n')
+    rest = lines.pop() ?? ''
+    lines.forEach(onLine)
+  }
+  if (rest !== '') onLine(rest)
+}
+
+/** A transcript row as far as it is read here. */
+type Row = {
+  type?: unknown
+  toolUseResult?: unknown
+  timestamp?: unknown
+  isMeta?: unknown
+  isSidechain?: unknown
+  origin?: { kind?: unknown }
+  message?: { id?: unknown; usage?: Record<string, unknown> & { cache_creation?: Record<string, unknown> }; content?: unknown }
+} | null
+
+const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+
+/**
+ * The session's totals so far, from its transcript file and its subagents'
+ * (`<session>/subagents/*.jsonl`). A message is written as one row per content
+ * block, each carrying the message's usage, so each message id counts once.
+ */
+const fromTranscript = async ($: EngineInterface, transcriptPath: string): Promise<Omit<Tally, 'session'>> => {
+  const { session: _none, ...zero } = EMPTY
+  let totals: Omit<Tally, 'session'> = { ...zero, files: [], tools: {} }
+  const seen = new Set<string>()
+  // A turn of the main loop: from the row that started it to its last answer or tool result.
+  let turn: { from: number; to: number } | undefined
+  const endTurn = () => {
+    if (turn !== undefined && turn.to > turn.from) {
+      totals.workedMs += turn.to - turn.from
+      totals.lastTurnMs = turn.to - turn.from
+    }
+    turn = undefined
+  }
+  const parse = (line: string): Row => {
+    try {
+      return JSON.parse(line)
+    } catch {
+      return null
+    }
+  }
+  /** The main transcript's rows: prompts, and turns' times. */
+  const step = (line: string) => {
+    if (!line.includes('"user"') && !line.includes('"assistant"')) return
+    const row = parse(line)
+    if (row === null || row.isSidechain === true || row.isMeta === true) return
+    const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN
+    const content = row.message?.content
+    if (row.type === 'user') {
+      // A turn starts with a prompt (any sender's) or a slash command; a tool result goes on within one.
+      const isCommand = typeof content === 'string' && content.startsWith('<command-name>')
+      if (row.origin !== undefined || isCommand) {
+        endTurn()
+        if (Number.isFinite(at)) turn = { from: at, to: at }
+        if (row.origin?.kind === 'human' && !isCommand) totals.prompts++
+        return
+      }
+    }
+    const isAnswer = row.type === 'assistant' || (Array.isArray(content) && content.some(block => block?.type === 'tool_result'))
+    if (isAnswer && turn !== undefined && Number.isFinite(at)) turn.to = Math.max(turn.to, at)
+  }
+  const toolIds = new Set<string>()
+  /** Any transcript's rows, subagents' too: tokens, tool calls, and the edits' changes. */
+  const add = (line: string) => {
+    if (line.includes('"tool_use"')) {
+      const content = parse(line)?.message?.content
+      for (const block of Array.isArray(content) ? (content as { type?: unknown; id?: unknown; name?: unknown }[]) : []) {
+        if (block?.type !== 'tool_use' || typeof block.name !== 'string') continue
+        const id = typeof block.id === 'string' ? block.id : ''
+        if (id !== '' && toolIds.has(id)) continue // a row written again
+        toolIds.add(id)
+        totals.tools = { ...totals.tools, [block.name]: (totals.tools[block.name] ?? 0) + 1 }
+      }
+    }
+    if (line.includes('"toolUseResult"')) {
+      const change = changeOf(parse(line)?.toolUseResult)
+      if (change !== undefined) {
+        const { session: _, ...changed } = withChange({ session: '', ...totals }, change)
+        totals = changed
+      }
+    }
+    if (!line.includes('"usage"')) return
+    const row = parse(line)
+    const message = row?.message
+    if (row?.type !== 'assistant' || typeof message?.id !== 'string' || message.usage === undefined) return
+    if (seen.has(message.id)) return
+    seen.add(message.id)
+    const used = message.usage
+    totals.input += count(used.input_tokens) + count(used.cache_read_input_tokens) + count(used.cache_creation_input_tokens)
+    totals.output += count(used.output_tokens)
+  }
+
+  if (transcriptPath === '') return totals // a session that keeps no transcript on this machine
+  try {
+    await eachLine($, transcriptPath, line => {
+      add(line)
+      step(line)
+    })
+  } catch {
+    return { ...zero, files: [], tools: {} } // none yet: a new session writes it with its first message
+  }
+  endTurn()
+  const folder = `${transcriptPath.replace(/\.jsonl$/, '')}/subagents`
+  const files = await $.fs.list(folder).catch(() => [])
+  for (const file of files) {
+    if (file.kind === 'file' && file.name.endsWith('.jsonl')) {
+      await eachLine($, `${folder}/${file.name}`, add).catch(() => undefined)
+    }
+  }
+  return totals
+}
+
+/** Reads the session's totals from its transcript, unless they are already this session's. */
+const seed = async ($: EngineInterface, session: string, transcriptPath: string): Promise<void> => {
+  if ((await read($, tokens)).session === session) return // a hot reload or a compaction: keep counting
+  const counted = await fromTranscript($, transcriptPath)
+  await update($, tokens, (): Tally => ({ session, ...counted }))
+}
+
+/** Asks git about the session's folder, while the branch is shown: the branch, and whether anything is uncommitted. */
+const refreshRepo = async ($: EngineInterface, folder: string): Promise<void> => {
+  if (folder === '' || !(await read($, layout)).some(item => item.id === 'branch' && item.on)) return
+  let next: Repo = { known: true, isRepo: false, label: '', dirty: false }
+  try {
+    const copy = await $.vcs.detect({ path: folder })
+    if (copy !== null) {
+      const status = await $.vcs.status({ path: copy.root }).catch(() => undefined)
+      next = {
+        known: true,
+        isRepo: true,
+        label: copy.branch ?? (copy.revision ?? '').slice(0, 7),
+        dirty: status?.changes !== undefined && status.changes.length > 0,
+      }
+    }
+  } catch {
+    // Not asked (no disk, an untrusted folder): shown as no repository.
+  }
+  await update($, repo, () => next)
+}
+
+/** Each limit's reset time as last seen in this load of the module, and whether its toast was shown. */
+const resets = new Map<string, { at: number; isDone: boolean }>()
+
+/**
+ * A toast when a limit's reset time passes while the session is open; none for one that passed before it was first
+ * seen. A new reset time (the next window) starts watching again.
+ */
+const watchResets = async ($: EngineInterface, isOn: boolean): Promise<void> => {
+  if (!isOn) return
+  const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
+  for (const [kind, name] of [['five_hour', '5-hour'], ['seven_day', '7-day']] as const) {
+    const at = resetTime(windowOf(usage.rateLimits, kind))
+    const seen = resets.get(kind)
+    const isDue = seen !== undefined && !seen.isDone && now >= seen.at
+    if (isDue) await $.ui.toast(`usage-bar: your ${name} limit has reset. Full budget again.`)
+    if (Number.isFinite(at) && (seen === undefined || seen.at !== at)) resets.set(kind, { at, isDone: now >= at })
+    else if (isDue && seen !== undefined) seen.isDone = true
+  }
+}
+
+export const register: Register = (on, options) => {
+  const settings = settingsOf(options)
+  /** The session's folder, for git. */
+  let folder = ''
+
+  on('session.start', async ($, e, next) => {
+    const result = await next(e)
+    folder = e.cwd
+    // The ⚙ pane's choice, kept across sessions.
+    const stored = await $.store.get('layout').catch(() => undefined)
+    await update($, layout, () => layoutOf(stored))
+    // The countdowns and the clock move while the session is idle: redraw every 15 seconds. Git once a minute.
+    $.clock.every(15_000, () => {
+      void update($, tick, n => n + 1)
+      void watchResets($, settings.resetAlerts).catch(() => undefined)
+    })
+    await watchResets($, settings.resetAlerts).catch(() => undefined)
+    $.clock.every(60_000, () => {
+      void refreshRepo($, folder)
+    })
+    await refreshRepo($, folder)
+    // The mod loaded into a session (a new one, a resumed one, or a reload of an
+    // earlier version): its totals so far come from the transcript.
+    const [session, { transcriptPath }] = await Promise.all([$.session.id(), $.session.info()])
+    await seed($, session, transcriptPath)
+    return result
+  })
+
+  // Another session started in this process: a /clear, a /resume, a fork.
+  on('classic.SessionStart', async ($, e, next) => {
+    const result = await next(e)
+    folder = e.cwd
+    await seed($, e.session_id, e.transcript_path)
+    return result
+  }).catch(($, e, next) => next(e)) // it only counts: a failure never blocks the start
+
+  // Context or a limit moved: redraw with the new figures.
+  on('session.measure', async ($, e, next) => {
+    await update($, tick, n => n + 1)
+    return next(e)
+  })
+
+  // Every turn's tokens, the main loop's and subagents', added to the session's.
+  on('turn.complete', async ($, e, next) => {
+    const used = e.usage
+    if (used !== undefined) {
+      await update($, tokens, (t): Tally => ({
+        ...t,
+        input: t.input + used.input_tokens + used.cache_read_input_tokens + used.cache_creation_input_tokens,
+        output: t.output + used.output_tokens,
+      }))
+    }
+    // The main loop's turn (a subagent's run is inside one): Claude's working time and the last turn.
+    if (e.agentId === undefined) {
+      await update($, tokens, (t): Tally => ({ ...t, workedMs: t.workedMs + e.durationMs, lastTurnMs: e.durationMs }))
+      void refreshRepo($, folder)
+    } else {
+      await update($, tick, n => n + 1) // an agent finished: the running count moves
+    }
+    return next(e)
+  })
+
+  // An agent started: the running count moves.
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId !== undefined) await update($, tick, n => n + 1)
+    return next(e)
+  })
+
+  // Each tool call Claude makes (a subagent's too), and each edit's lines and file.
+  on('tool.call', async ($, e, next) => {
+    const result = await next(e)
+    if (result.deny === undefined) {
+      await update($, tokens, (t): Tally => ({ ...t, tools: { ...t.tools, [e.tool]: (t.tools[e.tool] ?? 0) + 1 } })).catch(() => undefined)
+    }
+    if (result.result !== undefined && result.isError !== true) {
+      const change = changeOf(result.result)
+      // Only counts: whatever happens here, the call has run.
+      if (change !== undefined) await update($, tokens, t => withChange(t, change)).catch(() => undefined)
+    }
+    return result
+  })
+
+  // A prompt the person sent (typed in the terminal or the panel, or from the phone): not a command, a hidden
+  // prompt, a notification or another session's message. Counted once it entered.
+  on('prompt.submit', async ($, e, next) => {
+    const result = await next(e)
+    const isPerson = e.origin.kind === 'composer' || e.origin.kind === 'sdk' || e.origin.kind === 'bridge'
+    if (isPerson && e.command === undefined && e.isMeta !== true && !('drop' in result)) {
+      // Only counts: whatever happens here, the prompt has gone through.
+      await update($, tokens, (t): Tally => ({ ...t, prompts: t.prompts + 1 })).catch(() => undefined)
+    }
+    return result
+  })
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if ((e.surface === 'terminal' && !settings.terminal) || e.props.hasSurvey) {
+      return next(e)
+    }
+    const shown = (await read($, layout)).filter(item => item.on).map(item => item.id)
+
+    await read($, tick)
+    const used = await read($, tokens)
+    const usage = await $.session.usage()
+    const now = await $.clock.now()
+
+    // Asked only while shown: the agents.
+    const agents = shown.includes('agents') ? await $.agent.list().catch(() => []) : []
+    const servers = shown.includes('mcp')
+      ? ((await $.state.get({ plugin: 'engine', key: 'servers' }).catch(() => undefined))?.value ?? undefined)
+      : undefined
+    const live = (servers ?? []).filter(server => server.state !== 'disabled')
+
+    const ctx = usage.context.percent
+    const five = windowOf(usage.rateLimits, 'five_hour')
+    const seven = windowOf(usage.rateLimits, 'seven_day')
+    const fivePct = five === undefined ? undefined : Math.round(five.percentUsed)
+    const sevenPct = seven === undefined ? undefined : Math.round(seven.percentUsed)
+    const reset = untilReset(five, now)
+    const pace = paceOf(five, now, settings)
+
+    const figures: Figures = {
+      // The window's size (1M, 200k): the % is of the whole window, not of the room before auto-compact.
+      window: usage.context.window > 0 ? compact(usage.context.window) : '',
+      ctx: ctx === undefined ? '—' : `${ctx}%`,
+      input: used.input,
+      output: used.output,
+      five: fivePct === undefined ? '—' : `${fivePct}%`,
+      hasGauge: fivePct !== undefined,
+      reset,
+      pace,
+      seven: sevenPct === undefined ? '—' : `${sevenPct}%`,
+      sevenReset: sevenPct === undefined ? null : untilReset(seven, now),
+      time: span((now - usage.startedAt) / 60_000),
+      worked: span(used.workedMs / 60_000),
+      prompts: used.prompts,
+      edits: {
+        added: `+${used.added}`,
+        removed: `−${used.removed}`,
+        files: `${used.files.length} ${used.files.length === 1 ? 'file' : 'files'}`,
+      },
+      branch: branchOf(await read($, repo)),
+      clock: clockOf(now),
+      last: used.lastTurnMs === null ? '—' : duration(used.lastTurnMs),
+      cost: usage.cost === undefined ? '—' : money(usage.cost.usd),
+      agents: agents.filter(agent => isAtWork(agent.status)).length,
+      mcp: servers === undefined ? null : { working: live.filter(server => server.state === 'connected').length, total: live.length },
+      tools: Object.values(used.tools).reduce((sum, n) => sum + n, 0),
+    }
+    /** What a click on an item says, in words. */
+    const detailsOf = async (id: ItemId): Promise<string[]> => {
+      const at = (limit: typeof five) => {
+        const time = resetTime(limit)
+        if (!Number.isFinite(time)) return ''
+        const date = new Date(time)
+        const sameDay = new Date(time).toDateString() === new Date(now).toDateString()
+        const when = sameDay ? clockOf(time) : `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][date.getDay()]} ${clockOf(time)}`
+        return `; resets at ${when}, in ${untilReset(limit, now)}`
+      }
+      switch (id) {
+        case 'ctx':
+          return [
+            `Context ${figures.ctx} of the ${figures.window || '—'} window` +
+              (usage.context.tokens === undefined ? '.' : ` (${withCommas(usage.context.tokens)} tokens).`),
+            'Claude Code compacts the conversation before the window is full.',
+          ]
+        case 'tokens':
+          return [
+            `This session: ${withCommas(used.input)} tokens in, ${withCommas(used.output)} out, subagents included.`,
+            'In counts what Claude re-read on every call, cache reads included.',
+          ]
+        case 'five':
+        case 'fiveReset':
+        case 'pace': {
+          const rate =
+            pace.word === 'limit in'
+              ? `At this rate you reach the limit in ${pace.value}, before the reset.`
+              : pace.word === 'limit'
+                ? 'The limit is reached.'
+                : pace.value === '—'
+                  ? 'Too early in the window to tell the pace.'
+                  : `At this rate the window ends near ${pace.value}.`
+          return [fivePct === undefined ? 'No 5-hour limit reading yet.' : `5-hour limit ${fivePct}% used${at(five)}.`, rate]
+        }
+        case 'seven':
+        case 'sevenReset':
+          return [sevenPct === undefined ? 'No 7-day limit reading yet.' : `7-day limit ${sevenPct}% used${at(seven)}.`]
+        case 'cost':
+          return usage.cost === undefined
+            ? ['Claude Code keeps no cost estimate for this session.']
+            : [
+                `Estimated cost of this session: ${money(usage.cost.usd)}. Claude Code's own estimate, as /cost shows it: ` +
+                  'the session’s tokens at API prices. Not a bill.',
+                'On a subscription you pay your plan; this is what the same work would cost through the API.' +
+                  (usage.cost.hasUnknownPrice === true ? ' A model with no known price is counted at another model’s rates.' : ''),
+              ]
+        case 'agents': {
+          const working = agents.filter(agent => isAtWork(agent.status))
+          return working.length === 0
+            ? ['No subagents running.']
+            : working.slice(0, 5).map(agent => `${agent.type}: ${agent.description} (${agent.status})`)
+        }
+        case 'mcp':
+          return live.length === 0
+            ? ['No MCP servers set up (disabled ones aside).']
+            : [live.map(server => `${server.name}: ${server.state === 'needs-auth' ? 'needs sign-in' : server.state}`).join(' · ')]
+        case 'tools': {
+          const top = Object.entries(used.tools)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 6)
+            .map(([name, n]) => `${name} ${n}`)
+          return figures.tools === 0
+            ? ['No tool calls yet.']
+            : [`${figures.tools} tool calls this session, subagents included.`, `Most used: ${top.join(' · ')}.`]
+        }
+        case 'time':
+          return [`Session started at ${clockOf(usage.startedAt)}, ${figures.time} ago.`]
+        case 'worked':
+          return [`Claude worked ${figures.worked} of the session’s ${figures.time}.`]
+        case 'prompts':
+          return [`${figures.prompts} ${promptsWord(figures.prompts)} you sent; not commands, tool results or answers to Claude’s questions.`]
+        case 'edits': {
+          const names = used.files.slice(-5).map(file => file.split('/').pop() ?? file)
+          return [
+            `Claude’s edits: ${figures.edits.added} ${figures.edits.removed} lines in ${figures.edits.files}.`,
+            ...(names.length === 0 ? [] : [`Latest: ${names.join(', ')}.`]),
+          ]
+        }
+        case 'branch': {
+          const r = await read($, repo)
+          return [!r.isRepo ? 'This folder is not in a git repository.' : `Branch ${r.label}${r.dirty ? ', with uncommitted changes' : ', nothing uncommitted'}.`]
+        }
+        case 'clock':
+          return [new Date(now).toDateString()]
+        case 'last':
+          return [used.lastTurnMs === null ? 'No turn yet.' : `Claude’s last turn took ${figures.last}.`]
+      }
+    }
+
+    const room = e.surface === 'terminal' ? GLYPHS : IMAGES
+    const { rows, detail: d } = fit(figures, e.props.bodyColumns, shown, room, stepsFor(settings.numbers))
+    const count = d.exact ? withCommas : compact
+    const color = (percent: number | undefined): Level => level(percent, settings)
+
+    const { Box, Text, Button } = $.ui.resolve(e)
+    /** A picture: an SVG image where the surface draws one; glyphs in the level's color in the terminal. */
+    const picture = (svg: string, alt: string, width: number, height: number, glyphs: string, tint: Level) => {
+      if (e.surface === 'terminal') return <Text color={tint.text}>{glyphs}</Text>
+      const { Svg } = $.ui.resolve(e)
+      return <Svg source={svg} alt={alt} width={width} height={height} />
+    }
+    const bar = () => <Text dimColor>│</Text>
+    const gear = () => (
+      <Button key="gear" label="⚙" plain dimColor onPress={() => $.ui.open({ id: PANE, title: 'usage-bar' })} />
+    )
+    /** One row of parts, a separator between two; the first row ends with the ⚙, pushed to the right. */
+    const row = (key: string, parts: readonly JSX.Element[], hasGear: boolean) => (
+      <Box key={key} flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={d.gap}>
+        {parts.flatMap((part, i) => (i === 0 ? [part] : [bar(), part]))}
+        {hasGear ? [<Box key="spacer" flexGrow={1} />, gear()] : []}
+      </Box>
+    )
+
+    /** A gap of one cell between two texts inside an item. */
+    const sp = ' '
+    const dash = <Text color="gray">—</Text>
+
+    /**
+     * An item's dim label as the one place to click for its details. VS Code draws a Button's contents as its label
+     * alone, so only the label goes in: the figures beside it keep their colors.
+     */
+    const tap = (id: ItemId, label: string) => (
+      <Button key={`item-${id}`} plain dimColor onPress={() => update($, details, now => (now === id ? '' : id))}>
+        <Text dimColor>{label}</Text>
+      </Button>
+    )
+    /** A reset's mark (the place to click) and time: "resets 2h 14m", or "↻2h 14m" where the word doesn't fit. */
+    const countdown = (id: ItemId, time: string | null) => [
+      tap(id, d.resetsWord ? 'resets' : '↻'),
+      ...(d.resetsWord ? [sp] : []),
+      time === null ? dash : <Text tabular color="cyan">{time}</Text>,
+    ]
+
+    /** Each item's parts in order: its label (where a click opens its details), pictures, figures. */
+    const parts: Record<ItemId, () => (JSX.Element | string)[]> = {
+      ctx: () => [
+        picture(pie(ctx, color(ctx)), `Context ${ctx ?? 0}% used`, 15, 15, pieGlyph(ctx), color(ctx)),
+        sp,
+        ...(d.ctxWord && figures.window !== '' ? [<Text dimColor>{figures.window}</Text>, sp] : []),
+        ...(d.ctxWord ? [tap('ctx', 'ctx'), sp] : []),
+        <Text bold tabular color={color(ctx).text}>{figures.ctx}</Text>,
+      ],
+      tokens: () => [tap('tokens', '↑'), sp, <Text bold tabular>{count(used.input)}</Text>, sp, <Text dimColor>↓</Text>, sp, <Text bold tabular>{count(used.output)}</Text>],
+      five: () =>
+        fivePct === undefined
+          ? [tap('five', '5h'), sp, <Text dimColor>—</Text>]
+          : [
+              tap('five', '5h'),
+              sp,
+              ...(d.gauge
+                ? [picture(gauge(fivePct, color(fivePct)), `5-hour limit ${fivePct}% used`, 46, 8, gaugeGlyphs(fivePct), color(fivePct)), sp]
+                : []),
+              <Text bold tabular color={color(fivePct).text}>{figures.five}</Text>,
+            ],
+      fiveReset: () => countdown('fiveReset', reset),
+      pace: () => [tap('pace', pace.word), sp, <Text bold tabular color={pace.tint.text}>{pace.value}</Text>],
+      seven: () => [tap('seven', '7d'), sp, <Text bold tabular color={color(sevenPct).text}>{figures.seven}</Text>],
+      sevenReset: () => countdown('sevenReset', figures.sevenReset),
+      time: () => [tap('time', 'session'), sp, <Text bold tabular>{figures.time}</Text>],
+      worked: () => [tap('worked', 'worked'), sp, <Text bold tabular>{figures.worked}</Text>],
+      prompts: () => [<Text bold tabular>{String(figures.prompts)}</Text>, sp, tap('prompts', promptsWord(figures.prompts))],
+      edits: () => [
+        <Text bold tabular color="green">{figures.edits.added}</Text>,
+        sp,
+        <Text bold tabular color="red">{figures.edits.removed}</Text>,
+        sp,
+        tap('edits', figures.edits.files),
+      ],
+      branch: () => [
+        tap('branch', '⎇'),
+        sp,
+        figures.branch.label === 'no repo' || figures.branch.label === '—' ? (
+          <Text dimColor>{figures.branch.label}</Text>
+        ) : (
+          <Text bold>{figures.branch.label}</Text>
+        ),
+        ...(figures.branch.dirty ? [<Text bold color="yellow">*</Text>] : []),
+      ],
+      clock: () => [tap('clock', figures.clock)],
+      last: () => [tap('last', 'last'), sp, used.lastTurnMs === null ? dash : <Text bold tabular>{figures.last}</Text>],
+      cost: () => [tap('cost', 'est.'), sp, figures.cost === '—' ? dash : <Text bold tabular>{figures.cost}</Text>],
+      mcp: () =>
+        figures.mcp === null
+          ? [tap('mcp', 'MCP'), sp, dash]
+          : figures.mcp.total === 0
+            ? [tap('mcp', 'no MCP')]
+            : [
+                tap('mcp', 'MCP'),
+                sp,
+                <Text bold tabular color={figures.mcp.working === figures.mcp.total ? 'green' : 'yellow'}>
+                  {`${figures.mcp.working}/${figures.mcp.total}`}
+                </Text>,
+              ],
+      tools: () => [<Text bold tabular>{String(figures.tools)}</Text>, sp, tap('tools', figures.tools === 1 ? 'tool' : 'tools')],
+      agents: () =>
+        figures.agents === 0
+          ? [tap('agents', 'no agents')]
+          : [<Text bold tabular>{String(figures.agents)}</Text>, sp, tap('agents', figures.agents === 1 ? 'agent' : 'agents')],
+    }
+    const draw = (id: ItemId) => (
+      <Box key={id} flexDirection="row" alignItems="center">
+        {parts[id]().map(part => (typeof part === 'string' ? <Box width={1} /> : part))}
+      </Box>
+    )
+
+    /** What a click on an item opens under the bar: its figures in words. */
+    const open = (await read($, details)) as ItemId | ''
+    const said = open !== '' && shown.includes(open) ? await detailsOf(open) : undefined
+    const panel =
+      said === undefined
+        ? []
+        : [
+            <Box key="details" flexDirection="row" columnGap={1} borderStyle="round" borderDimColor paddingX={1}>
+              <Box flexDirection="column" flexGrow={1}>
+                {said.map(line => (
+                  <Text>{line}</Text>
+                ))}
+              </Box>
+              <Button key="details-close" plain dimColor label="✕" onPress={() => update($, details, () => '')} />
+            </Box>,
+          ]
+
+    const drawn = rows.length === 1 ? [row('row', (rows[0] ?? []).map(draw), true)] : rows.map((items, i) => row(`row-${i + 1}`, items.map(draw), i === 0))
+    if (drawn.length === 1 && panel.length === 0) return drawn[0]!
+    return <Box flexDirection="column">{[...drawn, ...panel]}</Box>
+  })
+
+  // The ⚙ pane: the items on the bar in order (select one to move it, ✕ to remove), presets, and the items to add, in
+  // groups. Saved across sessions.
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const items = await read($, layout)
+    const shown = items.filter(item => item.on).map(item => item.id)
+    const change = async (how: (list: Layout) => Layout): Promise<void> => {
+      await update($, layout, how)
+      await $.store.set('layout', await read($, layout))
+      await refreshRepo($, folder) // the branch may have just been added
+    }
+    // One item at a time is selected; one toolbar moves it. Each row has its own ✕. Panes have no drag and drop, and hover
+    // reveals don't show in VS Code's pane.
+    const picked = await read($, selected)
+    const at = shown.indexOf(picked as ItemId)
+    const pick = (id: ItemId) => update($, selected, now => (now === id ? '' : id))
+    const act = (key: string, label: string, how: (list: Layout, id: ItemId) => Layout) => (
+      <Button key={key} label={label} onPress={() => change(list => how(list, picked as ItemId))} />
+    )
+
+    return (
+      <Box flexDirection="column" rowGap={1}>
+        <Box flexDirection="column">
+          <Box flexDirection="row" columnGap={2} flexWrap="wrap">
+            <Text bold>On the bar</Text>
+            <Text dimColor>{at < 0 ? 'Click an item to move it; ✕ removes it.' : 'Click it again to unselect.'}</Text>
+          </Box>
+          {shown.length === 0
+            ? [<Text dimColor>Nothing yet: add an item below.</Text>]
+            : shown.flatMap((id, i) => [
+                <Box key={`on-${id}`} flexDirection="row" columnGap={1} alignItems="center">
+                  <Button
+                    key={`pick-${id}`}
+                    plain
+                    label={`${id === picked ? '▶ ' : ''}${i + 1}  ${ITEM_NAMES[id]}`}
+                    onPress={() => pick(id)}
+                  />
+                  <Text dimColor>{ITEM_SAMPLES[id]}</Text>
+                  <Box flexGrow={1} />
+                  <Button
+                    key={`remove-${id}`}
+                    plain
+                    dimColor
+                    // VS Code's buttons take no color at rest; red while pointed at.
+                    hover={{ color: 'red' }}
+                    label="✕"
+                    onPress={async () => {
+                      await change(list => removed(list, id))
+                      if (id === picked) await update($, selected, () => '')
+                    }}
+                  />
+                </Box>,
+                // The selected item says what it does, under its row.
+                ...(id === picked
+                  ? [
+                      <Box key={`about-${id}`} paddingLeft={5} marginBottom={1}>
+                        <Text>{describe(id, settings)}</Text>
+                      </Box>,
+                    ]
+                  : []),
+              ])}
+          {at < 0
+            ? []
+            : [
+                <Box key="toolbar" flexDirection="row" columnGap={1} flexWrap="wrap" marginTop={1}>
+                  {at > 0 ? [act('up', '↑ Up', (list, id) => moved(list, id, -1))] : []}
+                  {at < shown.length - 1 ? [act('down', '↓ Down', (list, id) => moved(list, id, 1))] : []}
+                  {at > 0 ? [act('top', '⤒ To top', toTop)] : []}
+                </Box>,
+              ]}
+        </Box>
+        <Box key="presets" flexDirection="row" columnGap={2} flexWrap="wrap">
+          <Text bold>Presets</Text>
+          {PRESETS.map(([key, name, ids]) => (
+            <Button
+              key={`preset-${key}`}
+              plain
+              label={name}
+              onPress={async () => {
+                await change(preset(ids))
+                await update($, selected, () => '')
+              }}
+            />
+          ))}
+        </Box>
+        <Box flexDirection="column">
+          <Text bold>Add to the bar</Text>
+          {shown.length === ITEMS.length ? [<Text dimColor>Everything is on the bar.</Text>] : []}
+          {GROUPS.flatMap(([title, ids]) => {
+            const off = ids.filter(id => !shown.includes(id))
+            return off.length === 0
+              ? []
+              : [
+                  <Box key={`group-${title}`} flexDirection="row" columnGap={2} flexWrap="wrap">
+                    <Box width={8}>
+                      <Text dimColor>{title}</Text>
+                    </Box>
+                    {off.map(id => (
+                      <Button key={`add-${id}`} plain label={`+ ${ITEM_NAMES[id]}`} onPress={() => change(list => added(list, id))} />
+                    ))}
+                  </Box>,
+                ]
+          })}
+        </Box>
+        <Text dimColor>Colors, number style and the terminal are in /config.</Text>
+        <Box key="actions" flexDirection="row" columnGap={2}>
+          <Button
+            key="reset"
+            label="Reset to default"
+            onPress={async () => {
+              await change(() => DEFAULT_LAYOUT)
+              await update($, selected, () => '')
+            }}
+          />
+          <Button key="done" label="Done" variant="primary" onPress={() => $.ui.close({ id: PANE })} />
+        </Box>
+      </Box>
+    )
+  })
+}
