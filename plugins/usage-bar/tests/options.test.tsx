@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { BAND, NOW, shownTokens, turn, usageIs } from './kit'
+import { BAND, layoutIs, NOW, shownTokens, turn, usageIs } from './kit'
 
 // The person's settings (`userConfig` in plugin.json, rows in /config).
 
@@ -9,6 +9,7 @@ const texts = async (ui: { findAll: (q: { type: string }) => Promise<{ text: str
 
 test('yellow and red start where the person sets them', { options: { warn_at: 30, alert_at: 50 } }, async ($, on) => {
   mock.clock(on, { now: NOW })
+  layoutIs(on)
   usageIs(on, 84, 41, 20)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
@@ -20,6 +21,7 @@ test('yellow and red start where the person sets them', { options: { warn_at: 30
 
 test('token numbers set to full stay in full, however narrow the panel', { options: { numbers: 'full' } }, async ($, on) => {
   mock.clock(on, { now: NOW })
+  layoutIs(on)
   usageIs(on, 23, 58, 23)
   on('turn.complete', () => ({ text: 'ok' }))
   await $.turn.complete(turn(14_230, 12_000_000, 600_000, 102_220))
@@ -31,6 +33,7 @@ test('token numbers set to full stay in full, however narrow the panel', { optio
 
 test('token numbers set to compact are compact, however wide the panel', { options: { numbers: 'compact' } }, async ($, on) => {
   mock.clock(on, { now: NOW })
+  layoutIs(on)
   usageIs(on, 23, 58, 23)
   on('turn.complete', () => ({ text: 'ok' }))
   await $.turn.complete(turn(14_230, 12_000_000, 600_000, 102_220))
@@ -42,6 +45,7 @@ test('token numbers set to compact are compact, however wide the panel', { optio
 
 test('shown in the terminal when asked: text pie and gauge, as the terminal status line draws them', { options: { terminal: true } }, async ($, on) => {
   mock.clock(on, { now: NOW })
+  layoutIs(on)
   usageIs(on, 23, 58, 23)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })

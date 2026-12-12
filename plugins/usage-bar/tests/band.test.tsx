@@ -1,9 +1,10 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { BAND, NOW, sessionIs, shownTokens, turn, usageIs } from './kit'
+import { BAND, CLASSIC_LAYOUT, layoutIs, NOW, sessionIs, shownTokens, storeHolds, turn, usageIs } from './kit'
 
 test('VS Code: context, tokens summed over turns and agents, the 5h and 7d limits', async ($, on) => {
   mock.clock(on, { now: NOW })
+  layoutIs(on)
   usageIs(on, 21, 38, 12)
   on('turn.complete', () => ({ text: 'ok' }))
 
@@ -27,6 +28,7 @@ test('VS Code: context, tokens summed over turns and agents, the 5h and 7d limit
 
 test('near the limits: yellow from 60 %, red from 80 %, in the theme’s own terminal colors', async ($, on) => {
   mock.clock(on, { now: NOW })
+  layoutIs(on)
   usageIs(on, 84, 72, 41)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
@@ -39,6 +41,7 @@ test('near the limits: yellow from 60 %, red from 80 %, in the theme’s own ter
 
 test('before the first response: dashes (the pace and both resets too), no countdown', async ($, on) => {
   mock.clock(on, { now: NOW })
+  layoutIs(on)
   usageIs(on, undefined, undefined, undefined)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
@@ -51,6 +54,7 @@ test('before the first response: dashes (the pace and both resets too), no count
 
 test('the terminal keeps its own status line: no row there', async ($, on) => {
   mock.clock(on, { now: NOW })
+  layoutIs(on)
   usageIs(on, 21, 38, 12)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
@@ -61,6 +65,7 @@ test('the terminal keeps its own status line: no row there', async ($, on) => {
 
 test('the countdown moves with the clock', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
+  storeHolds(on, CLASSIC_LAYOUT)
   usageIs(on, 21, 38, 12)
   sessionIs(on, () => ({ id: 's1', transcriptPath: '' }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -76,6 +81,7 @@ test('the countdown moves with the clock', async ($, on) => {
 
 test('light and dark themes: text takes the theme’s colors, the pictures switch by color scheme', async ($, on) => {
   mock.clock(on, { now: NOW })
+  layoutIs(on)
   usageIs(on, 84, 72, 41)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })

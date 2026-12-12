@@ -134,10 +134,14 @@ const preset = (ids: readonly ItemId[]) => (list: Layout): Layout => [
   ...list.filter(item => !ids.includes(item.id)).map(item => ({ ...item, on: false })),
 ]
 
-/** Shown until the person says otherwise: the limits and the context; the rest waits to be ticked, so the row stays short. */
-const SHOWN_FIRST: ReadonlySet<ItemId> = new Set(['ctx', 'tokens', 'five', 'fiveReset', 'pace', 'seven', 'sevenReset'])
+/**
+ * The bar until the person changes it, in this order: will I hit my limit (5h usage, its reset, the pace), how full is
+ * the context, what it costs, where I am. The rest waits in the ⚙ pane, so the row stays short.
+ */
+const DEFAULT_ITEMS: readonly ItemId[] = ['five', 'fiveReset', 'pace', 'ctx', 'cost', 'branch']
+const SHOWN_FIRST: ReadonlySet<ItemId> = new Set(DEFAULT_ITEMS)
 const isItem = (value: unknown): value is ItemId => ITEMS.includes(value as ItemId)
-const DEFAULT_LAYOUT: Layout = ITEMS.map(id => ({ id, on: SHOWN_FIRST.has(id) }))
+const DEFAULT_LAYOUT: Layout = preset(DEFAULT_ITEMS)(ITEMS.map(id => ({ id, on: false })))
 const layout = atom({ plugin: 'usage-bar', key: 'layout' } as const, DEFAULT_LAYOUT)
 
 /**
@@ -146,6 +150,7 @@ const layout = atom({ plugin: 'usage-bar', key: 'layout' } as const, DEFAULT_LAY
  * in two keeps its halves together), shown or not as in the first layout.
  */
 const layoutOf = (stored: unknown): Layout => {
+  if (!Array.isArray(stored)) return DEFAULT_LAYOUT // nothing saved yet: the default, in its own order
   const seen = new Set<ItemId>()
   const items: { id: ItemId; on: boolean }[] = []
   for (const entry of Array.isArray(stored) ? (stored as unknown[]) : []) {

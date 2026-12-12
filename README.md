@@ -8,23 +8,25 @@ the items and their order; click any of them for details.
 
 ## What it shows
 
+By default the bar shows the items without *(off until added)*; add the others in its ⚙ pane.
+
 | Item | Meaning |
 |---|---|
 | ◔ **1M ctx 21%** | How full the context window is, as a share of the whole window (1M or 200k); Claude Code's own hint counts toward auto-compact instead |
-| **↑ 118,829 ↓ 1,592** | Input tokens (cache reads included) and output tokens this session, subagents included |
+| **↑ 118,829 ↓ 1,592** | Input tokens (cache reads included) and output tokens this session, subagents included *(off until added)* |
 | **5h ▬▬▭ 38%** | Your 5-hour usage limit |
 | **resets 2h 14m** | When the 5-hour window resets (a separate item, so it can be moved or ticked off) |
 | **pace 54%** | Where the 5-hour limit ends up at your average rate so far; `limit in 1h 20m` (red) when that rate hits the limit before the reset |
-| **7d 12%** | Your weekly usage limit |
-| **resets 3d 4h** | When the weekly window resets (its own item; the first to go in a narrow panel) |
-| **session 2h 14m** | How long ago this session began *(off until added in ⚙)* |
+| **7d 12%** | Your weekly usage limit *(off until added)* |
+| **resets 3d 4h** | When the weekly window resets (its own item; the first to go in a narrow panel) *(off until added)* |
+| **session 2h 14m** | How long ago this session began *(off until added)* |
 | **worked 1h 5m** | How long Claude has spent working on your prompts this session *(off until added)* |
 | **12 prompts** | Prompts you sent: not slash commands, tool results or answers to Claude's questions *(off until added)* |
 | **+412 −87 9 files** | Lines Claude's edits added and removed, and the files it edited (its Edit and Write tools; not files changed by shell commands) *(off until added)* |
-| **⎇ main\*** | The git branch of the session's folder; `*` while it has uncommitted changes *(off until added)* |
+| **⎇ main\*** | The git branch of the session's folder; `*` while it has uncommitted changes |
 | **18:42** | The time *(off until added)* |
 | **last 1m 12s** | How long Claude's last turn took *(off until added)* |
-| **est. $4.20** | Claude Code's estimate of this session's cost at API prices, as `/cost` shows it: an estimate, not a bill; on a subscription you pay your plan *(off until added)* |
+| **est. $4.20** | Claude Code's estimate of this session's cost at API prices, as `/cost` shows it: an estimate, not a bill; on a subscription you pay your plan |
 | **2 agents** | Subagents still working *(off until added)* |
 | **MCP 3/4** | MCP servers working out of those set up; yellow while one has failed or waits for sign-in *(off until added)* |
 | **142 tools** | Tool calls Claude made this session, subagents included *(off until added)* |
@@ -72,8 +74,8 @@ claude plugin install usage-bar --marketplace sudosamir9/usage-bar
 In the desktop app, where `/plugin` does not run: click **+** next to the prompt box, then **Plugins**, **Add marketplace**
 with `sudosamir9/usage-bar`, then **Add plugin**.
 
-Then open a new Claude session in VS Code. The bar starts with context, tokens and the limits; press its **⚙** to add
-more.
+Then open a new Claude session in VS Code. The bar starts with your 5-hour usage, its reset, the pace, context, cost
+estimate and git branch; press its **⚙** to add more, or pick a preset.
 
 ## Update
 
