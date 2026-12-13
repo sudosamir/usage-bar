@@ -185,6 +185,12 @@ const moved = (list: Layout, id: ItemId, by: -1 | 1): Layout => {
 
 /** The ⚙ pane's id. */
 const PANE = 'usage-bar'
+/** The ⚙ pane's name column, in cells: the longest name (“Claude’s working time”) and a gap. */
+const NAME_CELLS = 23
+/** Below this many cells across, the pane puts each item's sample under its name. */
+const NARROW = 56
+/** What the minimized pane (the desktop app's widget) shows, of what is on the bar. */
+const GLANCE: readonly ItemId[] = ['five', 'fiveReset', 'ctx']
 
 /**
  * A level's colors. Text takes an ANSI color name, which the VS Code panel paints from the theme's own terminal
@@ -300,9 +306,9 @@ type Figures = {
  * Cells the pictures take. A character counts as one cell (the width of `0`, which `bodyColumns` counts in). The
  * pie and gauge images are 15 and 46 CSS pixels, about 2 and 7 cells; in the terminal they are 1 and 5 glyphs.
  */
-type Room = { readonly pie: number; readonly gauge: number }
-const IMAGES: Room = { pie: 2, gauge: 7 }
-const GLYPHS: Room = { pie: 1, gauge: 5 }
+type Room = { readonly pie: number; readonly gauge: number; readonly icon: number }
+const IMAGES: Room = { pie: 2, gauge: 7, icon: 2 }
+const GLYPHS: Room = { pie: 1, gauge: 5, icon: 1 }
 
 /** Cells each part of the row takes. */
 const partCells = (f: Figures, d: Detail, room: Room): Record<ItemId, number> => ({
@@ -315,7 +321,7 @@ const partCells = (f: Figures, d: Detail, room: Room): Record<ItemId, number> =>
   worked: 7 + f.worked.length,
   prompts: String(f.prompts).length + 1 + promptsWord(f.prompts).length,
   edits: f.edits.added.length + 1 + f.edits.removed.length + 1 + f.edits.files.length,
-  branch: 2 + f.branch.label.length + (f.branch.dirty ? 1 : 0),
+  branch: room.icon + 1 + f.branch.label.length + (f.branch.dirty ? 1 : 0),
   clock: f.clock.length,
   last: 5 + f.last.length,
   cost: 5 + f.cost.length,
@@ -408,6 +414,12 @@ const gauge = (percent: number, color: Level): string => {
   const width = ((Math.max(0, Math.min(100, percent)) / 100) * 46).toFixed(1)
   return `<svg ${SVG} width="46" height="8" viewBox="0 0 46 8">${paint(color)}<rect width="46" height="8" rx="2" fill="${GREY}" fill-opacity="0.3"/><rect class="f" width="${width}" height="8" rx="2" fill="${color.dark}"/></svg>`
 }
+
+/** A 14×14 git-branch mark in grey: two commits on a line and a branch joining it. Fonts draw `⎇` poorly off the terminal. */
+const branchIcon = (): string =>
+  `<svg ${SVG} width="14" height="14" viewBox="0 0 16 16"><g fill="none" stroke="${GREY}" stroke-width="1.6" stroke-linecap="round">` +
+  `<circle cx="4.5" cy="3.5" r="1.9"/><circle cx="4.5" cy="12.5" r="1.9"/><circle cx="11.5" cy="5" r="1.9"/>` +
+  `<path d="M4.5 5.4v5.2M11.5 6.9c0 2.6-3.2 3-7 3.7"/></g></svg>`
 
 /** The terminal's pie: a glyph by the nearest quarter (○ ◔ ◑ ◕ ●), a quarter at least above 0 %. */
 const pieGlyph = (percent: number | undefined): string => {
@@ -745,6 +757,9 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
   const reset = untilReset(five, now)
   const pace = paceOf(five, now, settings)
 
+  const here = await read($, repo)
+  // Outside a git repository the branch item leaves the bar (the ⚙ pane still lists it).
+  const onBar = shown.filter(id => id !== 'branch' || !(here.known && !here.isRepo))
   const figures: Figures = {
     // The window's size (1M, 200k), for the details: the % is of the whole window, not of the room before auto-compact.
     window: usage.context.window > 0 ? compact(usage.context.window) : '',
@@ -765,7 +780,7 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       removed: `−${used.removed}`,
       files: `${used.files.length} ${used.files.length === 1 ? 'file' : 'files'}`,
     },
-    branch: branchOf(await read($, repo)),
+    branch: branchOf(here),
     clock: clockOf(now),
     last: used.lastTurnMs === null ? '—' : duration(used.lastTurnMs),
     cost: usage.cost === undefined ? '—' : money(usage.cost.usd),
@@ -863,8 +878,9 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
     }
   }
 
-  const room = e.surface === 'terminal' ? GLYPHS : IMAGES
-  const { rows, detail: d } = fit(figures, opts.columns, shown, room, stepsFor(settings.numbers))
+  // The branch's mark is drawn only in the desktop app's cards; elsewhere it is the one-cell `⎇`.
+  const room = e.surface === 'terminal' ? GLYPHS : opts.isClickable && e.surface === 'desktop' ? IMAGES : { ...IMAGES, icon: 1 }
+  const { rows, detail: d } = fit(figures, opts.columns, onBar, room, stepsFor(settings.numbers))
   const count = d.exact ? withCommas : compact
   const color = (percent: number | undefined): Level => level(percent, settings)
 
@@ -881,12 +897,15 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
   const dash = <Text color="gray">—</Text>
 
   /**
-   * An item's dim label as the one place to click for its details. VS Code draws a Button's contents as its label
-   * alone, so only the label goes in: the figures beside it keep their colors.
+   * The desktop app draws a Button around a card: there the whole item is one button, figures in their colors, and
+   * its parts are plain text. VS Code and the phone draw a Button's label alone, and the terminal keeps a column at a
+   * card's left: there the item's dim label is the one place to click, the figures beside it keep their colors.
    */
+  const isCard = opts.isClickable && e.surface === 'desktop'
+  const toggle = (id: ItemId) => () => update($, details, now => (now === id ? '' : id))
   const tap = (id: ItemId, label: string) =>
-    opts.isClickable ? (
-      <Button key={`item-${id}`} plain dimColor onPress={() => update($, details, now => (now === id ? '' : id))}>
+    opts.isClickable && !isCard ? (
+      <Button key={`item-${id}`} plain dimColor onPress={toggle(id)}>
         <Text dimColor>{label}</Text>
       </Button>
     ) : (
@@ -934,7 +953,8 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       tap('edits', figures.edits.files),
     ],
     branch: () => [
-      tap('branch', '⎇'),
+      // The desktop app's card holds a drawn mark (its font draws `⎇` poorly); elsewhere `⎇` is the place to click.
+      isCard ? picture(branchIcon(), 'Git branch', 14, 14, '⎇', UNKNOWN) : tap('branch', '⎇'),
       sp,
       figures.branch.label === 'no repo' || figures.branch.label === '—' ? (
         <Text dimColor>{figures.branch.label}</Text>
@@ -964,11 +984,20 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
         ? [tap('agents', 'no agents')]
         : [<Text bold tabular>{String(figures.agents)}</Text>, sp, tap('agents', figures.agents === 1 ? 'agent' : 'agents')],
   }
-  const draw = (id: ItemId) => (
-    <Box key={id} flexDirection="row" alignItems="center">
-      {parts[id]().map(part => (typeof part === 'string' ? <Box width={1} /> : part))}
-    </Box>
-  )
+  const draw = (id: ItemId) => {
+    const item = (
+      <Box key={id} flexDirection="row" alignItems="center">
+        {parts[id]().map(part => (typeof part === 'string' ? <Box width={1} /> : part))}
+      </Box>
+    )
+    return isCard ? (
+      <Button key={`item-${id}`} plain label={ITEM_NAMES[id]} onPress={toggle(id)}>
+        {item}
+      </Button>
+    ) : (
+      item
+    )
+  }
   return { shown, rows, d, figures, draw, detailsOf }
 }
 
@@ -1131,7 +1160,10 @@ export const register: Register = (on, options) => {
   })
 
   // The ⚙ pane: the items on the bar in order (select one to move it, ✕ to remove), presets, and the items to add, in
-  // groups. Saved across sessions.
+  // groups. Saved across sessions. One layout for every app, drawn with what each app has: the desktop app and the
+  // terminal draw a Button around a card (a whole row, a chip with its sample) and light it under the pointer; VS Code
+  // and the phone draw a Button's label alone. A narrow pane (the phone, a slim side panel) puts each sample under its
+  // name. Minimized in the desktop app, the pane is a glance at the limits.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Link } = $.ui.resolve(e)
     const items = await read($, layout)
@@ -1151,89 +1183,188 @@ export const register: Register = (on, options) => {
         void update($, undo, now => (now?.id === id ? null : now))
       })
     }
-    const last = await read($, undo)
-    const isConfirming = await read($, confirm)
     // The items as the bar draws them now, for the rows' samples, and whether they fit the bar's width.
     const scene = await sceneOf($, e, settings, { columns: barColumns, isClickable: false })
-    // One item at a time is selected; one toolbar moves it. Each row has its own ✕. Panes have no drag and drop, and hover
-    // reveals don't show in VS Code's pane.
+
+    // Minimized (the desktop app's widget): the limits at a glance, nothing to press.
+    if (e.props.placement === 'widget') {
+      const glance = GLANCE.filter(id => shown.includes(id))
+      const ids = glance.length > 0 ? glance : shown.slice(0, 3)
+      return (
+        <Box key="widget" flexDirection="column">
+          {ids.length === 0 ? [<Text dimColor>usage-bar</Text>] : ids.map(id => scene.draw(id))}
+        </Box>
+      )
+    }
+
+    const last = await read($, undo)
+    const isConfirming = await read($, confirm)
     const picked = await read($, selected)
     const at = shown.indexOf(picked as ItemId)
     const pick = (id: ItemId) => update($, selected, now => (now === id ? '' : id))
-    const act = (key: string, label: string, how: (list: Layout, id: ItemId) => Layout) => (
-      <Button key={key} label={label} onPress={() => change(list => how(list, picked as ItemId))} />
+    /** Cards and hover: the desktop app and the terminal. */
+    const isRich = e.surface === 'desktop' || e.surface === 'terminal'
+    const isNarrow = e.props.bodyColumns > 0 && e.props.bodyColumns < NARROW
+    /** A key that presses a Button, in the terminal, where the keyboard is the way round. */
+    const key = (hotkey: string) => (e.surface === 'terminal' ? { hotkey } : {})
+    const act = (id: string, label: string, hotkey: string, how: (list: Layout, id: ItemId) => Layout) => (
+      <Button key={id} label={label} {...key(hotkey)} onPress={() => change(list => how(list, picked as ItemId))} />
     )
+    /** The selected row's accent: a bar down its left, blank on the others, so every row keeps its place. */
+    const accent = (isLit: boolean) => (
+      <Box width={2} flexShrink={0}>
+        <Text color="suggestion">{isLit ? '▌' : ' '}</Text>
+      </Box>
+    )
+
+    /** One row of the list: number, name, the item as the bar draws it now, ✕. Selected, it opens: what it does, and the moves. */
+    const rowOf = (id: ItemId, i: number) => {
+      const isPicked = id === picked
+      const name = ITEM_NAMES[id]
+      const label = `${isPicked ? '▶ ' : ''}${name}`
+      const number = (
+        <Box width={3} flexShrink={0}>
+          <Text tabular dimColor={!isPicked} color={isPicked ? 'suggestion' : undefined}>
+            {String(i + 1)}
+          </Text>
+        </Box>
+      )
+      const nameText = (
+        <Text bold={isPicked} color={isPicked ? 'suggestion' : undefined}>
+          {name}
+        </Text>
+      )
+      const sample = scene.draw(id)
+      const main = isRich ? (
+        // The whole row is the button; its name lights under the pointer.
+        <Button key={`pick-${id}`} plain label={label} hover={{ color: 'suggestion' }} onPress={() => pick(id)}>
+          <Box flexDirection="row" alignItems={isNarrow ? 'flex-start' : 'center'}>
+            {number}
+            {isNarrow ? (
+              <Box flexDirection="column">
+                {nameText}
+                {sample}
+              </Box>
+            ) : (
+              <Box flexDirection="row" alignItems="center">
+                <Box width={NAME_CELLS} flexShrink={0}>
+                  {nameText}
+                </Box>
+                {sample}
+              </Box>
+            )}
+          </Box>
+        </Button>
+      ) : (
+        <Box flexDirection="row" alignItems={isNarrow ? 'flex-start' : 'center'}>
+          {number}
+          {isNarrow ? (
+            <Box flexDirection="column">
+              <Button key={`pick-${id}`} plain label={label} onPress={() => pick(id)} />
+              {sample}
+            </Box>
+          ) : (
+            <Box flexDirection="row" alignItems="center">
+              <Box width={NAME_CELLS} flexShrink={0}>
+                <Button key={`pick-${id}`} plain label={label} onPress={() => pick(id)} />
+              </Box>
+              {sample}
+            </Box>
+          )}
+        </Box>
+      )
+      const moves = [
+        ...(at > 0 ? [act('up', '↑ Up', 'k', (list, item) => moved(list, item, -1))] : []),
+        ...(at < shown.length - 1 ? [act('down', '↓ Down', 'j', (list, item) => moved(list, item, 1))] : []),
+        ...(at > 0 ? [act('top', '⤒ To top', 't', toTop)] : []),
+        ...(at < shown.length - 1 ? [act('bottom', '⤓ To end', 'e', added)] : []),
+      ]
+      return (
+        <Box key={`on-${id}`} flexDirection="column">
+          <Box key={`line-${id}`} flexDirection="row" alignItems="center">
+            {accent(isPicked)}
+            {main}
+            <Box flexGrow={1} />
+            <Button
+              key={`remove-${id}`}
+              plain
+              dimColor
+              // VS Code's buttons take no color at rest; red while pointed at.
+              hover={{ color: 'red' }}
+              label="✕"
+              {...(isPicked ? key('x') : {})}
+              onPress={async () => {
+                await changeWithUndo(list => removed(list, id), `Removed ${name}`)
+                if (isPicked) await update($, selected, () => '')
+              }}
+            />
+          </Box>
+          {isPicked
+            ? [
+                <Box key={`about-${id}`} flexDirection="row">
+                  {accent(true)}
+                  <Box paddingLeft={3} flexShrink={1}>
+                    <Text dimColor>{describe(id, settings)}</Text>
+                  </Box>
+                </Box>,
+                ...(moves.length === 0
+                  ? []
+                  : [
+                      <Box key="toolbar" flexDirection="row">
+                        {accent(true)}
+                        <Box paddingLeft={3} flexDirection="row" columnGap={1} rowGap={1} flexWrap="wrap" flexShrink={1}>
+                          {moves}
+                        </Box>
+                      </Box>,
+                    ]),
+              ]
+            : []}
+        </Box>
+      )
+    }
+
+    /** The preset that is the bar now, if one is. */
+    const active = PRESETS.find(([, , ids]) => ids.length === shown.length && ids.every((id, i) => shown[i] === id))?.[0]
+    /** An item to add: a chip with its sample where the app draws one, a boxed “+ name” elsewhere. */
+    const addOf = (id: ItemId) =>
+      isRich ? (
+        <Button key={`add-${id}`} plain label={`+ ${ITEM_NAMES[id]}`} onPress={() => change(list => added(list, id))}>
+          <Box flexDirection="row" alignItems="center" columnGap={1} borderStyle="round" borderDimColor paddingX={1}>
+            <Text color="suggestion">+</Text>
+            <Text>{ITEM_NAMES[id]}</Text>
+          </Box>
+        </Button>
+      ) : (
+        <Button key={`add-${id}`} label={`+ ${ITEM_NAMES[id]}`} onPress={() => change(list => added(list, id))} />
+      )
+    const fits =
+      barColumns > 0 && shown.length > 0
+        ? scene.rows.length <= 1
+          ? 'Fits on one row in your panel.'
+          : `Wraps to ${scene.rows.length} rows in your panel: remove an item or pick a shorter preset.`
+        : ''
 
     return (
       <Box flexDirection="column" rowGap={1}>
-        <Text key="header" dimColor>{`usage-bar${version === '' ? '' : ` ${version}`} · ${shown.length} on the bar`}</Text>
-        <Box flexDirection="column">
-          <Box flexDirection="row" columnGap={2} flexWrap="wrap">
+        <Box key="list" flexDirection="column">
+          <Box key="heading" flexDirection="row" columnGap={1} flexWrap="wrap" marginBottom={1}>
             <Text bold>On the bar</Text>
-            <Text dimColor>{at < 0 ? 'Click an item to move it; ✕ removes it.' : 'Click it again to unselect.'}</Text>
+            <Text dimColor>{`· ${shown.length} ${shown.length === 1 ? 'item' : 'items'}`}</Text>
+            <Box flexGrow={1} />
+            <Text dimColor>{at < 0 ? 'Select one to move it' : 'Select it again to close'}</Text>
           </Box>
-          {shown.length === 0
-            ? [<Text dimColor>Nothing yet: add an item below.</Text>]
-            : shown.flatMap((id, i) => [
-                <Box key={`on-${id}`} flexDirection="row" columnGap={1} alignItems="center">
-                  <Button
-                    key={`pick-${id}`}
-                    plain
-                    label={`${id === picked ? '▶ ' : ''}${i + 1}  ${ITEM_NAMES[id]}`}
-                    onPress={() => pick(id)}
-                  />
-                  {scene.draw(id)}
-                  <Box flexGrow={1} />
-                  <Button
-                    key={`remove-${id}`}
-                    plain
-                    dimColor
-                    // VS Code's buttons take no color at rest; red while pointed at.
-                    hover={{ color: 'red' }}
-                    label="✕"
-                    onPress={async () => {
-                      await changeWithUndo(list => removed(list, id), `Removed ${ITEM_NAMES[id]}`)
-                      if (id === picked) await update($, selected, () => '')
-                    }}
-                  />
-                </Box>,
-                // The selected item says what it does, under its row.
-                ...(id === picked
-                  ? [
-                      <Box key={`about-${id}`} paddingLeft={5} marginBottom={1}>
-                        <Text>{describe(id, settings)}</Text>
-                      </Box>,
-                    ]
-                  : []),
-              ])}
-          {at < 0
-            ? []
-            : [
-                <Box key="toolbar" flexDirection="row" columnGap={1} flexWrap="wrap" marginTop={1}>
-                  {at > 0 ? [act('up', '↑ Up', (list, id) => moved(list, id, -1))] : []}
-                  {at < shown.length - 1 ? [act('down', '↓ Down', (list, id) => moved(list, id, 1))] : []}
-                  {at > 0 ? [act('top', '⤒ To top', toTop)] : []}
-                  {at < shown.length - 1 ? [act('bottom', '⤓ To end', added)] : []}
-                </Box>,
-              ]}
-          {barColumns > 0 && shown.length > 0
-            ? [
-                <Text key="fits" dimColor>
-                  {scene.rows.length <= 1
-                    ? 'Fits on one row in your panel.'
-                    : `Wraps to ${scene.rows.length} rows in your panel: remove an item or pick a shorter preset.`}
-                </Text>,
-              ]
-            : []}
+          {shown.length === 0 ? [<Text dimColor>Nothing yet: add an item below, or pick a preset.</Text>] : shown.map(rowOf)}
+          {fits === '' ? [] : [<Box key="fits" marginTop={1}><Text dimColor>{fits}</Text></Box>]}
           {last === null
             ? []
             : [
                 <Box key="undo-line" flexDirection="row" columnGap={1} marginTop={1}>
-                  <Text dimColor>{last.label}.</Text>
+                  <Text>{last.label}.</Text>
                   <Button
                     key="undo"
                     plain
                     label="Undo"
+                    {...key('z')}
                     onPress={async () => {
                       await change(() => last.layout)
                       await update($, undo, () => null)
@@ -1242,51 +1373,54 @@ export const register: Register = (on, options) => {
                 </Box>,
               ]}
         </Box>
-        <Box key="presets" flexDirection="row" columnGap={2} flexWrap="wrap">
+        <Box key="presets-section" flexDirection="column">
           <Text bold>Presets</Text>
-          {PRESETS.map(([key, name, ids]) => (
-            <Button
-              key={`preset-${key}`}
-              plain
-              label={name}
-              onPress={async () => {
-                await changeWithUndo(preset(ids), `Applied ${name}`)
-                await update($, selected, () => '')
-              }}
-            />
-          ))}
+          <Box key="presets" flexDirection="row" columnGap={1} rowGap={1} flexWrap="wrap" marginTop={1}>
+            {PRESETS.map(([id, name, ids]) => (
+              <Button
+                key={`preset-${id}`}
+                label={id === active ? `✓ ${name}` : name}
+                {...(id === active ? { variant: 'primary' as const } : {})}
+                onPress={async () => {
+                  await changeWithUndo(preset(ids), `Applied ${name}`)
+                  await update($, selected, () => '')
+                }}
+              />
+            ))}
+          </Box>
         </Box>
-        <Box flexDirection="column">
+        <Box key="add-section" flexDirection="column">
           <Text bold>Add to the bar</Text>
-          {shown.length === ITEMS.length ? [<Text dimColor>Everything is on the bar.</Text>] : []}
-          {GROUPS.flatMap(([title, ids]) => {
-            const off = ids.filter(id => !shown.includes(id))
-            return off.length === 0
-              ? []
-              : [
-                  <Box key={`group-${title}`} flexDirection="row" columnGap={2}>
-                    <Box width={8} flexShrink={0}>
-                      <Text dimColor>{title}</Text>
-                    </Box>
-                    <Box key={`adds-${title}`} flexDirection="row" columnGap={2} flexWrap="wrap" flexShrink={1}>
-                      {off.map(id => (
-                        <Button key={`add-${id}`} label={`+ ${ITEM_NAMES[id]}`} onPress={() => change(list => added(list, id))} />
-                      ))}
-                    </Box>
-                  </Box>,
-                ]
-          })}
+          <Box flexDirection="column" rowGap={1} marginTop={1}>
+            {shown.length === ITEMS.length ? [<Text dimColor>Everything is on the bar.</Text>] : []}
+            {GROUPS.flatMap(([title, ids]) => {
+              const off = ids.filter(id => !shown.includes(id))
+              return off.length === 0
+                ? []
+                : [
+                    <Box key={`group-${title}`} flexDirection={isNarrow ? 'column' : 'row'} columnGap={2}>
+                      <Box width={isNarrow ? undefined : 8} flexShrink={0}>
+                        <Text dimColor>{title}</Text>
+                      </Box>
+                      <Box key={`adds-${title}`} flexDirection="row" columnGap={1} rowGap={1} flexWrap="wrap" flexShrink={1}>
+                        {off.map(addOf)}
+                      </Box>
+                    </Box>,
+                  ]
+            })}
+          </Box>
         </Box>
         <Text dimColor>
           Colors, number style and the terminal are in{' '}
           {e.surface === 'desktop' ? 'Plugins → Usage bar → Settings' : '/config'}.
         </Text>
         {isConfirming ? (
-          <Box key="actions" flexDirection="row" columnGap={2} alignItems="center" flexWrap="wrap">
+          <Box key="actions" flexDirection="row" columnGap={2} rowGap={1} alignItems="center" flexWrap="wrap">
             <Text>Reset the bar to the default?</Text>
             <Button
               key="reset-yes"
               label="Yes, reset"
+              variant="primary"
               onPress={async () => {
                 await changeWithUndo(() => DEFAULT_LAYOUT, 'Reset to default')
                 await update($, selected, () => '')
@@ -1296,12 +1430,17 @@ export const register: Register = (on, options) => {
             <Button key="reset-no" label="No" onPress={() => update($, confirm, () => false)} />
           </Box>
         ) : (
-          <Box key="actions" flexDirection="row" columnGap={2}>
+          <Box key="actions" flexDirection="row" columnGap={2} rowGap={1} alignItems="center" flexWrap="wrap">
             <Button key="reset" label="Reset to default" onPress={() => update($, confirm, () => true)} />
-            <Button key="done" label="Done" variant="primary" onPress={() => $.ui.close({ id: PANE })} />
+            {/* The desktop app and VS Code close a pane from its frame; the terminal and the phone get a Done. */}
+            {e.surface === 'terminal' || e.surface === 'mobile'
+              ? [<Button key="done" label="Done" variant="primary" onPress={() => $.ui.close({ id: PANE })} />]
+              : []}
           </Box>
         )}
-        <Box key="links" flexDirection="row" columnGap={1}>
+        <Box key="links" flexDirection="row" columnGap={1} flexWrap="wrap">
+          <Text key="header" dimColor>{`usage-bar${version === '' ? '' : ` ${version}`}`}</Text>
+          <Text dimColor>·</Text>
           <Link key="link-repo" href="https://github.com/sudosamir/usage-bar" label="GitHub" />
           <Text dimColor>·</Text>
           <Link key="link-site" href="https://sudosamir.com" label="sudosamir.com" />

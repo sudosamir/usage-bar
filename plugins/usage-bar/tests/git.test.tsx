@@ -55,10 +55,19 @@ test('a detached head shows its short revision', async ($, on) => {
   await ui.unmount()
 })
 
-test('outside a repository, or where git can’t be asked: "no repo"', async ($, on) => {
-  const { ui } = await startShowing([$, on], ['branch'], undefined, () => {
+test('outside a repository, or where git can’t be asked, the branch leaves the bar (the ⚙ pane still lists it)', async ($, on) => {
+  const { ui } = await startShowing([$, on], ['branch', 'cost'], undefined, () => {
     on('vcs.detect', () => null)
   })
-  expect(await branch(ui)).toEqual(['no repo'])
+  expect(await branch(ui)).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'no repo' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'est.' })).toBeDefined() // the rest of the bar stays
+  const pane = await $.ui.mount({
+    plugin: 'usage-bar', component: 'Pane', requestId: 'usage-bar', surface: 'vscode',
+    props: { title: 'usage-bar', isFocused: true, bodyColumns: 60, placement: 'inline', scroll: { offset: 0, bodyRows: 20 }, view: {} },
+  })
+  expect(await pane.find({ type: 'Button', key: 'pick-branch' })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: 'no repo' })).toBeDefined()
+  await pane.unmount()
   await ui.unmount()
 })

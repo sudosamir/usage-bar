@@ -38,10 +38,11 @@ test('“Add to the bar” items are boxed buttons, so a narrow pane wraps them 
   await ui.unmount()
 })
 
-test('a header names the version and how many items are on the bar', async ($, on) => {
+test('the list’s heading counts the items on the bar; the footer names the version', async ($, on) => {
   const { ui } = await startShowing([$, on], [], { 'plugin.json': JSON.stringify({ name: 'usage-bar', version: '9.9.9' }) })
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect(await words(pane)).toMatch(/usage-bar 9\.9\.9 · 6 on the bar/)
+  expect(await words(pane)).toMatch(/^On the bar · 6 items/)
+  expect((await pane.find({ type: 'Box', key: 'links' }))?.text).toMatch(/^usage-bar 9\.9\.9/)
   await pane.unmount()
   await ui.unmount()
 })
