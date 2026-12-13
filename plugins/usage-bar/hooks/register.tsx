@@ -1138,7 +1138,10 @@ export const register: Register = (on, options) => {
     )
 
 
-    /** What a click on an item opens under the bar: its figures in words. */
+    /**
+     * What a click on an item opens above the bar: its figures in words. Above, because the band grows upward from the
+     * prompt: the row, and the item just clicked, stay where they were, ready for the click that closes it.
+     */
     const open = (await read($, details)) as ItemId | ''
     const said = open !== '' && shown.includes(open) ? await detailsOf(open) : undefined
     const panel =
@@ -1157,7 +1160,7 @@ export const register: Register = (on, options) => {
 
     const drawn = rows.length === 1 ? [row('row', (rows[0] ?? []).map(draw), true)] : rows.map((items, i) => row(`row-${i + 1}`, items.map(draw), i === 0))
     if (drawn.length === 1 && panel.length === 0) return drawn[0]!
-    return <Box flexDirection="column">{[...drawn, ...panel]}</Box>
+    return <Box flexDirection="column">{[...panel, ...drawn]}</Box>
   })
 
   // The ⚙ pane: the items on the bar in order (select one to move it, ✕ to remove), presets, and the items to add, in
@@ -1460,9 +1463,10 @@ export const register: Register = (on, options) => {
         <Box key="links" flexDirection="row" columnGap={1} flexWrap="wrap">
           <Text key="header" dimColor>{`usage-bar${version === '' ? '' : ` ${version}`}`}</Text>
           <Text dimColor>·</Text>
-          <Link key="link-repo" href="https://github.com/sudosamir/usage-bar" label="GitHub" />
+          {/* The terminal prints a link's label and then its address: there the address alone. */}
+          <Link key="link-repo" href="https://github.com/sudosamir/usage-bar" {...(isTerminal ? {} : { label: 'GitHub' })} />
           <Text dimColor>·</Text>
-          <Link key="link-site" href="https://sudosamir.com" label="sudosamir.com" />
+          <Link key="link-site" href="https://sudosamir.com" {...(isTerminal ? {} : { label: 'sudosamir.com' })} />
         </Box>
       </Box>
     )
