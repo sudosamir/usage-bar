@@ -136,3 +136,29 @@ test('a new session is noticed even when its start event never reaches the mod',
   expect(await shownTokens(ui)).toEqual(['7', '3'])
   await ui.unmount()
 })
+
+test('each group’s “Add” buttons wrap inside their own column, never back under the group’s name', async ($, on) => {
+  const { ui } = await startShowing([$, on], [])
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const row = await pane.find({ type: 'Box', key: 'group-Session' })
+  expect(row?.props.flexWrap).toBeUndefined()
+  const adds = await pane.find({ type: 'Box', key: 'adds-Session' })
+  expect({ wrap: adds?.props.flexWrap, shrink: adds?.props.flexShrink }).toEqual({ wrap: 'wrap', shrink: 1 })
+  expect(adds?.text).toMatch(/^\+ Session time.*\+ Claude’s working time.*\+ Prompts you typed.*\+ Last turn$/s)
+  await pane.unmount()
+  await ui.unmount()
+})
+
+test('the settings line names where the settings are in each app', async ($, on) => {
+  const { ui } = await startShowing([$, on], [])
+  for (const [surface, where] of [
+    ['vscode', /are in \/config\./],
+    ['terminal', /are in \/config\./],
+    ['desktop', /are in Plugins → Usage bar → Settings\./],
+  ] as const) {
+    const pane = await $.ui.mount({ ...PANE, surface })
+    expect(await words(pane)).toMatch(where)
+    await pane.unmount()
+  }
+  await ui.unmount()
+})
