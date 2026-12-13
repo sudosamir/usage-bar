@@ -23,7 +23,7 @@ By default the bar shows the items without *(off until added)*; add the others i
 | **worked 1h 5m** | How long Claude has spent working on your prompts this session *(off until added)* |
 | **12 prompts** | Prompts you sent: not slash commands, tool results or answers to Claude's questions *(off until added)* |
 | **+412 −87 9 files** | Lines Claude's edits added and removed, and the files it edited (its Edit and Write tools; not files changed by shell commands) *(off until added)* |
-| **⎇ main\*** | The git branch of the session's folder; `*` while it has uncommitted changes |
+| **⎇ main\*** | The git branch of the session's folder; `*` while it has uncommitted changes. Hidden outside a git repository |
 | **18:42** | The time *(off until added)* |
 | **last 1m 12s** | How long Claude's last turn took *(off until added)* |
 | **est. $4.20** | Claude Code's estimate of this session's cost at API prices, as `/cost` shows it: an estimate, not a bill; on a subscription you pay your plan |
@@ -41,11 +41,17 @@ custom `statusLine` you already have stays as it is.
 ## Settings
 
 **What the bar shows:** press the **⚙** at the right end of the row. "On the bar" lists what's shown, each item drawn as
-it is right now: click one, then use ↑ Up, ↓ Down, ⤒ To top or ⤓ To end under the list; the ✕ at the end of a row
-removes it. A line under the list says whether the bar fits on one row in your panel. "Add to the bar" lists the rest,
-grouped; press one to add it at the end. Presets (Minimal, Limits, Session, Dev mode, Everything) set the whole bar in
-one click. After ✕, a preset or Reset, **Undo** takes it back for a few seconds; Reset asks first. Opening ⚙ while an
-item's details are showing selects that item. Your choice is kept for every session.
+it is right now: select one and it opens in place with what it does and ↑ Up, ↓ Down, ⤒ To top, ⤓ To end; the ✕ at the
+end of a row removes it. A line under the list says whether the bar fits on one row in your panel. Presets (Minimal,
+Limits, Session, Dev mode, Everything) set the whole bar in one click; the one your bar matches is ticked. "Add to the
+bar" lists the rest, grouped; press one to add it at the end. After ✕, a preset or Reset, **Undo** takes it back for a
+few seconds; Reset asks first. Opening ⚙ while an item's details are showing selects that item. Your choice is kept for
+every session.
+
+Each app gets the pane its way. In the desktop app a whole row, and a whole bar item, is one button that lights under
+the pointer, and the minimized pane shows your limits at a glance. In VS Code and on the phone, names are the buttons;
+a narrow pane puts each item's sample under its name. In the terminal, keys work too: `k`/`j` up and down, `t` to top,
+`e` to end, `x` removes the selected item, `z` undoes.
 
 **Colors, numbers, terminal:** each is a row in `/config`, or in the desktop app under **Plugins → Usage bar →
 Settings** (Claude Code asks for them when you install, too). A change applies right away.

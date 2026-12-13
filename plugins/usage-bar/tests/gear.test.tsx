@@ -209,10 +209,18 @@ test('Done closes the pane', async ($, on) => {
   })
   await session($, on)
 
-  const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  await pane.press({ key: 'done' })
-  expect(closed).toEqual(['usage-bar'])
-  await pane.unmount()
+  // The desktop app and VS Code close a pane from its frame: no Done there. The terminal and the phone get one.
+  for (const surface of ['vscode', 'desktop'] as const) {
+    const framed = await $.ui.mount({ ...PANE, surface })
+    expect(await framed.find({ type: 'Button', key: 'done' })).toBeUndefined()
+    await framed.unmount()
+  }
+  for (const surface of ['terminal', 'mobile'] as const) {
+    const pane = await $.ui.mount({ ...PANE, surface })
+    await pane.press({ key: 'done' })
+    await pane.unmount()
+  }
+  expect(closed).toEqual(['usage-bar', 'usage-bar'])
 })
 
 test('a selected item shows what it does, under its row; unselected, the description goes', async ($, on) => {
@@ -250,14 +258,17 @@ test('the 5h usage description names the thresholds set in /config', { options: 
   await pane.unmount()
 })
 
-test('the rows are numbered without padding, so 10 and up line up with 1 to 9', async ($, on) => {
+test('the rows are numbered in a column of their own, so 10 and up line up with 1 to 9', async ($, on) => {
   storeHolds(on, ['ctx', 'tokens', 'five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'time', 'worked', 'prompts', 'edits'].map(id => ({ id, on: true })))
   await session($, on)
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
   const labels = (await pane.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('pick-')).map(b => b.text)
-  expect(labels.slice(8, 11)).toEqual(['9  Claude’s working time', '10  Prompts you typed', '11  Work done'])
+  expect(labels.slice(8, 11)).toEqual(['Claude’s working time', 'Prompts you typed', 'Work done'])
+  // Each number sits in a 3-cell column before its name.
+  const row = await pane.find({ type: 'Box', key: 'line-prompts' })
+  expect(row?.text).toMatch(/^\s*10\s*Prompts you typed/)
   await pane.press({ key: 'pick-prompts' })
-  expect((await pane.find({ type: 'Button', key: 'pick-prompts' }))?.text).toBe('▶ 10  Prompts you typed')
+  expect((await pane.find({ type: 'Button', key: 'pick-prompts' }))?.text).toBe('▶ Prompts you typed')
   await pane.unmount()
 })
 
