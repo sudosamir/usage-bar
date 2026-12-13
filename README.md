@@ -1,8 +1,8 @@
 # usage-bar
 
-A Claude Code mod that puts your usage at a glance in the VS Code Claude panel: a row above the prompt with your
-context, tokens, 5-hour and 7-day limits (with reset countdowns and a pace forecast), cost estimate, and more. You pick
-the items and their order; click any of them for details.
+A Claude Code mod that puts your usage at a glance above the prompt, in VS Code, the desktop app's Code tab and the
+terminal: one row with your context, 5-hour and 7-day limits (with reset countdowns and a pace forecast), cost estimate,
+git branch, model and more. You pick the items and their order; click any of them for details.
 
 ![usage-bar above the prompt box in VS Code](docs/images/bar.png)
 
@@ -110,8 +110,8 @@ auto-update for the `usage-bar` marketplace: `/plugin` in a terminal session, th
 - Token totals are the whole session's: when the mod loads, it reads them from the session's transcript files on your
   machine (subagents included), then adds each turn. A session reopened from History shows its totals right away.
 - The 5h/7d limits appear on Claude subscriptions after the first reply; with an API key they show `—`.
-- Colors follow your VS Code theme, light or dark. Tested with Claude Code 2.1.346 in the VS Code extension and the
-  desktop app's Code tab.
+- Colors follow your theme, light or dark. Tested with Claude Code 2.1.346 in the VS Code extension, the desktop app's
+  Code tab, Windows Terminal and MobaXterm.
 - It runs in local sessions only: VS Code, the desktop app's Code tab, and the terminal (when turned on). Cloud sessions
   (on the web, or **Cloud** in the desktop app) start on Anthropic's servers without your plugins, so no bar shows there.
 
