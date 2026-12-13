@@ -52,23 +52,22 @@ test('desktop bar: each item is one button, a card holding its figures in their 
   await desk.unmount()
 })
 
-test('VS Code bar: only the dim label is a button; the branch keeps its ⎇', async ($, on) => {
+test('VS Code bar: only the dim label is a button; the branch’s is its dim “git”', async ($, on) => {
   const { ui } = await startShowing([$, on], ['ctx', 'branch'], undefined, () => repoIs(on))
   const items = (await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('item-'))
-  expect(['item-ctx', 'item-branch'].map(key => items.find(b => b.key === key)?.text)).toEqual(['ctx', '⎇'])
+  expect(['item-ctx', 'item-branch'].map(key => items.find(b => b.key === key)?.text)).toEqual(['ctx', 'git'])
   expect((await ui.findAll({ type: 'Svg' })).some(svg => svg.props.alt === 'Git branch')).toBe(false)
   await ui.unmount()
 })
 
-test('desktop pane: a whole row is one button holding its sample; adds are chips', async ($, on) => {
+test('desktop pane: a whole row is one button holding its sample; adds are boxed, as the presets', async ($, on) => {
   const { ui } = await startShowing([$, on], ['five', 'ctx'])
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const row = await pane.find({ type: 'Button', key: 'pick-ctx' })
   expect(row?.props.label).toBe('Context window')
   expect(within(row).some(el => el.type === 'Text' && el.props?.color === 'green')).toBe(true) // the live sample, inside
   const add = await pane.find({ type: 'Button', key: 'add-tokens' })
-  expect([add?.props.plain, add?.props.label]).toEqual([true, '+ Tokens in / out'])
-  expect(within(add).some(el => el.type === 'Box' && el.props?.borderStyle === 'round')).toBe(true)
+  expect([add?.props.plain, add?.props.label]).toEqual([undefined, '+ Tokens in / out'])
   await pane.unmount()
   await ui.unmount()
 })
@@ -144,7 +143,7 @@ test('in the terminal, keys press the moves, ✕ and Undo; other apps take no ke
   await term.press({ key: 'pick-ctx' })
   const keys = async (pane: Pick<Mounted, 'findAll'>) =>
     Object.fromEntries((await pane.findAll({ type: 'Button' })).filter(b => b.props.hotkey !== undefined).map(b => [b.key, b.props.hotkey]))
-  expect(await keys(term)).toEqual({ up: 'k', down: 'j', top: 't', bottom: 'e', 'remove-ctx': 'x' })
+  expect(await keys(term)).toEqual({ expand: 'f', up: 'k', down: 'j', top: 't', bottom: 'e', 'remove-ctx': 'x' })
   await term.unmount()
   const code = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect(await keys(code)).toEqual({})
@@ -167,5 +166,55 @@ test('wrapped buttons never touch: every row of buttons keeps a gap across and d
     expect(Number(moves?.props?.rowGap ?? 0)).toBeGreaterThanOrEqual(1)
     await pane.unmount()
   }
+  await ui.unmount()
+})
+
+test('0.6.1: adds are one-line “+ name” in the terminal, boxed buttons in every other app', async ($, on) => {
+  const { ui } = await startShowing([$, on], ['five', 'ctx'])
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const add = await term.find({ type: 'Button', key: 'add-tokens' })
+  expect([add?.props.plain, add?.props.label]).toEqual([true, '+ Tokens in / out'])
+  expect(within(add).some(el => el.type === 'Box')).toBe(false) // no card, no box: one line
+  expect(within(add).some(el => el.type === 'Text' && el.props?.color === 'suggestion')).toBe(true)
+  await term.unmount()
+  for (const surface of ['desktop', 'vscode', 'mobile'] as const) {
+    const pane = await $.ui.mount({ ...PANE, surface })
+    expect((await pane.find({ type: 'Button', key: 'add-tokens' }))?.props.plain).toBeUndefined()
+    await pane.unmount()
+  }
+  await ui.unmount()
+})
+
+test('0.6.1: the branch reads “git” where fonts lack ⎇; the desktop pane draws the mark', async ($, on) => {
+  const { ui } = await startShowing([$, on], ['ctx', 'branch'], undefined, () => repoIs(on))
+  expect((await ui.find({ type: 'Button', key: 'item-branch' }))?.text).toBe('git')
+  expect(await ui.find({ type: 'Text', text: '⎇' })).toBeUndefined()
+  await ui.unmount()
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const row = await pane.find({ type: 'Button', key: 'pick-branch' })
+  expect(within(row).some(el => el.type === 'Svg' && el.props?.alt === 'Git branch')).toBe(true)
+  await pane.unmount()
+})
+
+test('0.6.1: squeezed above the prompt in the terminal, the pane offers the full window', async ($, on) => {
+  const opened: unknown[] = []
+  const { ui } = await startShowing([$, on], ['five', 'ctx'], undefined, () => {
+    on('ui.open', (_, e) => {
+      opened.push(e)
+      return { value: { isPlaced: true } }
+    })
+  })
+  const docked = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, placement: 'dock' } })
+  expect(await docked.find({ type: 'Button', key: 'expand' })).toBeUndefined()
+  await docked.unmount()
+  const inline = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const expand = await inline.find({ type: 'Button', key: 'expand' })
+  expect([expand?.props.label, expand?.props.hotkey]).toEqual(['⤢ Full window', 'f'])
+  await inline.press({ key: 'expand' })
+  expect(opened).toEqual([expect.objectContaining({ id: 'usage-bar', placement: 'full' })])
+  await inline.unmount()
+  const code = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await code.find({ type: 'Button', key: 'expand' })).toBeUndefined()
+  await code.unmount()
   await ui.unmount()
 })

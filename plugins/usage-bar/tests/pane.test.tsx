@@ -112,7 +112,8 @@ test('the pane says whether the bar fits one row in your panel', async ($, on) =
   expect(await words(pane)).toMatch(/Fits on one row in your panel/)
   await ui.redraw({ ...BAND.props, bodyColumns: 40 })
   await pane.redraw(PANE.props)
-  expect(await words(pane)).toMatch(/Wraps to \d rows in your panel/)
+  // It names where the first row ends, so you know what to move or remove.
+  expect(await words(pane)).toMatch(/Wraps to \d rows in your panel; the first ends at (5-hour usage|5-hour reset|5-hour pace|Context window|Cost estimate)\./)
   await pane.unmount()
   await ui.unmount()
 })

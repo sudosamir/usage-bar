@@ -4,10 +4,10 @@ import { START, startShowing, textsOf, turn } from './kit'
 
 // The git branch of the session's folder, with a yellow * while it has uncommitted changes.
 
-/** The item's texts after ⎇. */
+/** The item's texts after its `git` mark. */
 const branch = async (ui: Parameters<typeof textsOf>[0]) => {
   const texts = await textsOf(ui)
-  const i = texts.findIndex(t => t.text === '⎇')
+  const i = texts.findIndex(t => t.text === 'git')
   if (i < 0) return undefined
   const next = texts.slice(i + 1, i + 3)
   return next[1]?.text === '*' ? [next[0]?.text, next[1]] : [next[0]?.text]
