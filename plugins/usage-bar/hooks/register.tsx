@@ -308,7 +308,7 @@ type Figures = {
  */
 type Room = { readonly pie: number; readonly gauge: number; readonly icon: number }
 const IMAGES: Room = { pie: 2, gauge: 7, icon: 2 }
-const GLYPHS: Room = { pie: 1, gauge: 5, icon: 1 }
+const GLYPHS: Room = { pie: 1, gauge: 5, icon: 3 }
 
 /** Cells each part of the row takes. */
 const partCells = (f: Figures, d: Detail, room: Room): Record<ItemId, number> => ({
@@ -878,8 +878,8 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
     }
   }
 
-  // The branch's mark is drawn only in the desktop app's cards; elsewhere it is the one-cell `⎇`.
-  const room = e.surface === 'terminal' ? GLYPHS : opts.isClickable && e.surface === 'desktop' ? IMAGES : { ...IMAGES, icon: 1 }
+  // The branch's mark is drawn only in the desktop app; elsewhere it is the word `git`.
+  const room = e.surface === 'terminal' ? GLYPHS : e.surface === 'desktop' ? IMAGES : { ...IMAGES, icon: 3 }
   const { rows, detail: d } = fit(figures, opts.columns, onBar, room, stepsFor(settings.numbers))
   const count = d.exact ? withCommas : compact
   const color = (percent: number | undefined): Level => level(percent, settings)
@@ -953,8 +953,9 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       tap('edits', figures.edits.files),
     ],
     branch: () => [
-      // The desktop app's card holds a drawn mark (its font draws `⎇` poorly); elsewhere `⎇` is the place to click.
-      isCard ? picture(branchIcon(), 'Git branch', 14, 14, '⎇', UNKNOWN) : tap('branch', '⎇'),
+      // The desktop app draws a mark (its font draws `⎇` poorly, and some terminals' fonts lack it); elsewhere a dim
+      // `git` is the place to click.
+      e.surface === 'desktop' ? picture(branchIcon(), 'Git branch', 14, 14, 'git', UNKNOWN) : tap('branch', 'git'),
       sp,
       figures.branch.label === 'no repo' || figures.branch.label === '—' ? (
         <Text dimColor>{figures.branch.label}</Text>
@@ -1325,14 +1326,13 @@ export const register: Register = (on, options) => {
 
     /** The preset that is the bar now, if one is. */
     const active = PRESETS.find(([, , ids]) => ids.length === shown.length && ids.every((id, i) => shown[i] === id))?.[0]
-    /** An item to add: a chip with its sample where the app draws one, a boxed “+ name” elsewhere. */
+    /** The terminal: one-line adds, the + in the accent, no box (a boxed button there is three rows tall). */
+    const isTerminal = e.surface === 'terminal'
+    /** An item to add: a boxed “+ name”, as the presets; in the terminal one line of text. */
     const addOf = (id: ItemId) =>
-      isRich ? (
+      isTerminal ? (
         <Button key={`add-${id}`} plain label={`+ ${ITEM_NAMES[id]}`} onPress={() => change(list => added(list, id))}>
-          <Box flexDirection="row" alignItems="center" columnGap={1} borderStyle="round" borderDimColor paddingX={1}>
-            <Text color="suggestion">+</Text>
-            <Text>{ITEM_NAMES[id]}</Text>
-          </Box>
+          <Text color="suggestion">+</Text> {ITEM_NAMES[id]}
         </Button>
       ) : (
         <Button key={`add-${id}`} label={`+ ${ITEM_NAMES[id]}`} onPress={() => change(list => added(list, id))} />
@@ -1341,7 +1341,8 @@ export const register: Register = (on, options) => {
       barColumns > 0 && shown.length > 0
         ? scene.rows.length <= 1
           ? 'Fits on one row in your panel.'
-          : `Wraps to ${scene.rows.length} rows in your panel: remove an item or pick a shorter preset.`
+          : `Wraps to ${scene.rows.length} rows in your panel; the first ends at ${ITEM_NAMES[scene.rows[0]?.at(-1) ?? shown[0]!]}. ` +
+            'Remove an item or pick a shorter preset.'
         : ''
 
     return (
@@ -1352,6 +1353,17 @@ export const register: Register = (on, options) => {
             <Text dimColor>{`· ${shown.length} ${shown.length === 1 ? 'item' : 'items'}`}</Text>
             <Box flexGrow={1} />
             <Text dimColor>{at < 0 ? 'Select one to move it' : 'Select it again to close'}</Text>
+            {/* Squeezed above a terminal's prompt (no room to dock it beside the chat): the whole window, on request. */}
+            {isTerminal && e.props.placement === 'inline'
+              ? [
+                  <Button
+                    key="expand"
+                    label="⤢ Full window"
+                    hotkey="f"
+                    onPress={() => void $.ui.open({ id: PANE, title: 'usage-bar', placement: 'full' })}
+                  />,
+                ]
+              : []}
           </Box>
           {shown.length === 0 ? [<Text dimColor>Nothing yet: add an item below, or pick a preset.</Text>] : shown.map(rowOf)}
           {fits === '' ? [] : [<Box key="fits" marginTop={1}><Text dimColor>{fits}</Text></Box>]}
@@ -1391,7 +1403,7 @@ export const register: Register = (on, options) => {
         </Box>
         <Box key="add-section" flexDirection="column">
           <Text bold>Add to the bar</Text>
-          <Box flexDirection="column" rowGap={1} marginTop={1}>
+          <Box flexDirection="column" rowGap={isTerminal ? 0 : 1} marginTop={1}>
             {shown.length === ITEMS.length ? [<Text dimColor>Everything is on the bar.</Text>] : []}
             {GROUPS.flatMap(([title, ids]) => {
               const off = ids.filter(id => !shown.includes(id))
@@ -1402,7 +1414,14 @@ export const register: Register = (on, options) => {
                       <Box width={isNarrow ? undefined : 8} flexShrink={0}>
                         <Text dimColor>{title}</Text>
                       </Box>
-                      <Box key={`adds-${title}`} flexDirection="row" columnGap={1} rowGap={1} flexWrap="wrap" flexShrink={1}>
+                      <Box
+                        key={`adds-${title}`}
+                        flexDirection="row"
+                        columnGap={isTerminal ? 3 : 1}
+                        rowGap={isTerminal ? 0 : 1}
+                        flexWrap="wrap"
+                        flexShrink={1}
+                      >
                         {off.map(addOf)}
                       </Box>
                     </Box>,

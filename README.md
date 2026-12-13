@@ -23,7 +23,7 @@ By default the bar shows the items without *(off until added)*; add the others i
 | **worked 1h 5m** | How long Claude has spent working on your prompts this session *(off until added)* |
 | **12 prompts** | Prompts you sent: not slash commands, tool results or answers to Claude's questions *(off until added)* |
 | **+412 −87 9 files** | Lines Claude's edits added and removed, and the files it edited (its Edit and Write tools; not files changed by shell commands) *(off until added)* |
-| **⎇ main\*** | The git branch of the session's folder; `*` while it has uncommitted changes. Hidden outside a git repository |
+| **git main\*** | The git branch of the session's folder; `*` while it has uncommitted changes. Hidden outside a git repository |
 | **18:42** | The time *(off until added)* |
 | **last 1m 12s** | How long Claude's last turn took *(off until added)* |
 | **est. $4.20** | Claude Code's estimate of this session's cost at API prices, as `/cost` shows it: an estimate, not a bill; on a subscription you pay your plan |
@@ -51,7 +51,8 @@ every session.
 Each app gets the pane its way. In the desktop app a whole row, and a whole bar item, is one button that lights under
 the pointer, and the minimized pane shows your limits at a glance. In VS Code and on the phone, names are the buttons;
 a narrow pane puts each item's sample under its name. In the terminal, keys work too: `k`/`j` up and down, `t` to top,
-`e` to end, `x` removes the selected item, `z` undoes.
+`e` to end, `x` removes the selected item, `z` undoes; where the pane opens above the prompt, `f` (⤢ Full window) gives
+it the whole window.
 
 **Colors, numbers, terminal:** each is a row in `/config`, or in the desktop app under **Plugins → Usage bar →
 Settings** (Claude Code asks for them when you install, too). A change applies right away.
@@ -97,7 +98,8 @@ claude plugin marketplace update usage-bar
 claude plugin update usage-bar
 ```
 
-Then restart Claude Code (close and reopen VS Code, or the Claude panel). To get new versions without asking, turn on
+Then restart Claude Code (close and reopen VS Code, or the Claude panel). The desktop app's **Update** button only sees
+a new version after the first command: on Windows, run both in PowerShell, then quit and reopen the app. To get new versions without asking, turn on
 auto-update for the `usage-bar` marketplace: `/plugin` in a terminal session, then **Marketplaces**, then
 **usage-bar**. Your bar layout and settings are kept across updates.
 
