@@ -1297,7 +1297,7 @@ export const register: Register = (on, options) => {
           </Box>
         )}
         <Box key="links" flexDirection="row" columnGap={1}>
-          <Link key="link-repo" href="https://github.com/sudosamir9/usage-bar" label="GitHub" />
+          <Link key="link-repo" href="https://github.com/sudosamir/usage-bar" label="GitHub" />
           <Text dimColor>·</Text>
           <Link key="link-site" href="https://sudosamir.com" label="sudosamir.com" />
         </Box>
