@@ -1211,9 +1211,28 @@ export const register: Register = (on, options) => {
     const isNarrow = e.props.bodyColumns > 0 && e.props.bodyColumns < NARROW
     /** A key that presses a Button, in the terminal, where the keyboard is the way round. */
     const key = (hotkey: string) => (e.surface === 'terminal' ? { hotkey } : {})
-    const act = (id: string, label: string, hotkey: string, how: (list: Layout, id: ItemId) => Layout) => (
-      <Button key={id} label={label} {...key(hotkey)} onPress={() => change(list => how(list, picked as ItemId))} />
+    /** A move of the selected item. One that can't apply (Up on the first) stays in its place, dim, and does nothing. */
+    const act = (id: string, label: string, hotkey: string, can: boolean, how: (list: Layout, id: ItemId) => Layout) => (
+      <Button
+        key={id}
+        label={label}
+        dimColor={!can}
+        {...key(hotkey)}
+        onPress={async () => {
+          if (can) await change(list => how(list, picked as ItemId))
+        }}
+      />
     )
+    // The moves sit in the list's heading, beside “On the bar”: they stay where they are as the item moves.
+    const moves =
+      at < 0
+        ? []
+        : [
+            act('up', '↑ Up', 'k', at > 0, (list, item) => moved(list, item, -1)),
+            act('down', '↓ Down', 'j', at < shown.length - 1, (list, item) => moved(list, item, 1)),
+            act('top', '⤒ To top', 't', at > 0, toTop),
+            act('bottom', '⤓ To end', 'e', at < shown.length - 1, added),
+          ]
     /** The selected row's accent: a bar down its left, blank on the others, so every row keeps its place. */
     const accent = (isLit: boolean) => (
       <Box width={2} flexShrink={0}>
@@ -1221,7 +1240,7 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
-    /** One row of the list: number, name, the item as the bar draws it now, ✕. Selected, it opens: what it does, and the moves. */
+    /** One row of the list: number, name, the item as the bar draws it now, ✕. Selected, it says what it does under it. */
     const rowOf = (id: ItemId, i: number) => {
       const isPicked = id === picked
       const name = ITEM_NAMES[id]
@@ -1277,12 +1296,6 @@ export const register: Register = (on, options) => {
           )}
         </Box>
       )
-      const moves = [
-        ...(at > 0 ? [act('up', '↑ Up', 'k', (list, item) => moved(list, item, -1))] : []),
-        ...(at < shown.length - 1 ? [act('down', '↓ Down', 'j', (list, item) => moved(list, item, 1))] : []),
-        ...(at > 0 ? [act('top', '⤒ To top', 't', toTop)] : []),
-        ...(at < shown.length - 1 ? [act('bottom', '⤓ To end', 'e', added)] : []),
-      ]
       return (
         <Box key={`on-${id}`} flexDirection="column">
           <Box key={`line-${id}`} flexDirection="row" alignItems="center">
@@ -1305,22 +1318,9 @@ export const register: Register = (on, options) => {
           </Box>
           {isPicked
             ? [
-                <Box key={`about-${id}`} flexDirection="row">
-                  {accent(true)}
-                  <Box paddingLeft={3} flexShrink={1}>
-                    <Text dimColor>{describe(id, settings)}</Text>
-                  </Box>
+                <Box key={`about-${id}`} paddingLeft={5} marginBottom={1}>
+                  <Text dimColor>{describe(id, settings)}</Text>
                 </Box>,
-                ...(moves.length === 0
-                  ? []
-                  : [
-                      <Box key="toolbar" flexDirection="row">
-                        {accent(true)}
-                        <Box paddingLeft={3} flexDirection="row" columnGap={1} rowGap={1} flexWrap="wrap" flexShrink={1}>
-                          {moves}
-                        </Box>
-                      </Box>,
-                    ]),
               ]
             : []}
         </Box>
@@ -1351,9 +1351,18 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column" rowGap={1}>
         <Box key="list" flexDirection="column">
-          <Box key="heading" flexDirection="row" columnGap={1} flexWrap="wrap" marginBottom={1}>
+          <Box key="heading" flexDirection="row" columnGap={1} rowGap={1} flexWrap="wrap" alignItems="center" marginBottom={1}>
             <Text bold>On the bar</Text>
             <Text dimColor>{`· ${shown.length} ${shown.length === 1 ? 'item' : 'items'}`}</Text>
+            {moves.length === 0
+              ? []
+              : [
+                  <Box key="toolbar" flexDirection="row" marginLeft={1}>
+                    <Box flexDirection="row" columnGap={1} rowGap={1} flexWrap="wrap">
+                      {moves}
+                    </Box>
+                  </Box>,
+                ]}
             <Box flexGrow={1} />
             <Text dimColor>{at < 0 ? 'Select one to move it' : 'Select it again to close'}</Text>
             {/* Squeezed above a terminal's prompt (no room to dock it beside the chat): the whole window, on request. */}

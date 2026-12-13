@@ -105,12 +105,15 @@ test('Up, Down and To top move the selected item among those on the bar; the sel
   await session($, on)
 
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  // The first item can't go up, the last can't go down.
+  // The first item can't go up, the last can't go down: those moves stay in place, dim, and do nothing.
   await pane.press({ key: 'pick-ctx' })
-  expect(await pane.find({ type: 'Button', key: 'up' })).toBeUndefined()
-  expect(await pane.find({ type: 'Button', key: 'top' })).toBeUndefined()
+  expect((await pane.find({ type: 'Button', key: 'up' }))?.props.dimColor).toBe(true)
+  expect((await pane.find({ type: 'Button', key: 'top' }))?.props.dimColor).toBe(true)
+  expect((await pane.find({ type: 'Button', key: 'down' }))?.props.dimColor).toBeFalsy()
+  await pane.press({ key: 'up' })
+  expect((await pane.findAll({ type: 'Button' })).map(b => b.key).filter(k => k?.startsWith('pick-'))[0]).toBe('pick-ctx')
   await pane.press({ key: 'pick-sevenReset' })
-  expect(await pane.find({ type: 'Button', key: 'down' })).toBeUndefined()
+  expect((await pane.find({ type: 'Button', key: 'down' }))?.props.dimColor).toBe(true)
 
   await pane.press({ key: 'remove-pace' })
   await pane.press({ key: 'pick-seven' })
@@ -287,14 +290,14 @@ test('a fresh install shows the default bar: 5h usage, its reset, pace, context,
   await pane.unmount()
 })
 
-test('To end moves the selected item to the end of the bar; the last item has none', async ($, on) => {
+test('To end moves the selected item to the end of the bar; for the last item it is dim', async ($, on) => {
   storeHolds(on, CLASSIC_LAYOUT)
   await session($, on)
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
   const onBar = async () => (await pane.findAll({ type: 'Button' })).map(b => b.key).filter(k => k?.startsWith('pick-')).map(k => k?.slice(5))
 
   await pane.press({ key: 'pick-sevenReset' })
-  expect(await pane.find({ type: 'Button', key: 'bottom' })).toBeUndefined()
+  expect((await pane.find({ type: 'Button', key: 'bottom' }))?.props.dimColor).toBe(true)
   await pane.press({ key: 'pick-ctx' })
   expect((await pane.find({ type: 'Button', key: 'bottom' }))?.text).toBe('⤓ To end')
   await pane.press({ key: 'bottom' })

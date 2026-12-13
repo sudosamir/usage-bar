@@ -41,8 +41,8 @@ custom `statusLine` you already have stays as it is.
 ## Settings
 
 **What the bar shows:** press the **⚙** at the right end of the row. "On the bar" lists what's shown, each item drawn as
-it is right now: select one and it opens in place with what it does and ↑ Up, ↓ Down, ⤒ To top, ⤓ To end; the ✕ at the
-end of a row removes it. A line under the list says whether the bar fits on one row in your panel. Presets (Minimal,
+it is right now: select one to see what it does under it, and ↑ Up, ↓ Down, ⤒ To top, ⤓ To end appear beside "On the
+bar", where they stay as the item moves; the ✕ at the end of a row removes it. A line under the list says whether the bar fits on one row in your panel. Presets (Minimal,
 Limits, Session, Dev mode, Everything) set the whole bar in one click; the one your bar matches is ticked. "Add to the
 bar" lists the rest, grouped; press one to add it at the end. After ✕, a preset or Reset, **Undo** takes it back for a
 few seconds; Reset asks first. Opening ⚙ while an item's details are showing selects that item. Your choice is kept for
