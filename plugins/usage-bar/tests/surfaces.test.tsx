@@ -85,16 +85,23 @@ test('VS Code and phone pane: the row’s button is its name alone, the sample b
   await ui.unmount()
 })
 
-test('the selected row opens in place: an accent down its left, what it does, and its moves', async ($, on) => {
+test('the selected row is marked and says what it does; its moves sit in the heading, beside “On the bar”', async ($, on) => {
   const { ui } = await startShowing([$, on], ['five', 'ctx', 'cost'])
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
   expect(await pane.find({ type: 'Text', text: '▌' })).toBeUndefined()
   await pane.press({ key: 'pick-ctx' })
   const opened = await pane.find({ type: 'Box', key: 'on-ctx' })
   const inside = within(opened)
-  // The accent on the row, its description and its moves; the moves are inside the row, not under the list.
-  expect(inside.filter(el => el.type === 'Text' && el.props?.color === 'suggestion' && el.children?.[0] === '▌')).toHaveLength(3)
-  expect(inside.some(el => el.type === 'Button' && el.props?.label === '↑ Up')).toBe(true)
+  // One accent, on the row itself; the description under it; no moves in the row.
+  expect(inside.filter(el => el.type === 'Text' && el.props?.color === 'suggestion' && el.children?.[0] === '▌')).toHaveLength(1)
+  expect(inside.some(el => el.type === 'Button' && el.props?.key === 'up')).toBe(false)
+  expect((await pane.find({ type: 'Box', key: 'about-ctx' }))?.text).toMatch(/context/i)
+  // The moves: all four, in the heading, right after “On the bar · N items”, before the hint. They stay put as the
+  // item moves, so the same button can be pressed again.
+  const heading = await pane.find({ type: 'Box', key: 'heading' })
+  expect(heading?.text).toMatch(/^On the bar\s*· \d+ items\s*↑ Up\s*↓ Down\s*⤒ To top\s*⤓ To end/)
+  await pane.press({ key: 'down' })
+  expect((await pane.find({ type: 'Box', key: 'heading' }))?.text).toMatch(/↑ Up\s*↓ Down\s*⤒ To top\s*⤓ To end/)
   expect(await pane.find({ type: 'Text', text: '▌' })).toBeDefined()
   expect((await pane.find({ type: 'Box', key: 'on-five' }))?.text).not.toMatch(/▌/)
   await pane.unmount()
