@@ -47,8 +47,8 @@ grouped; press one to add it at the end. Presets (Minimal, Limits, Session, Dev 
 one click. After ✕, a preset or Reset, **Undo** takes it back for a few seconds; Reset asks first. Opening ⚙ while an
 item's details are showing selects that item. Your choice is kept for every session.
 
-**Colors, numbers, terminal:** each is a row in `/config` (Claude Code asks for them when you install, too). A change
-applies right away.
+**Colors, numbers, terminal:** each is a row in `/config`, or in the desktop app under **Plugins → Usage bar →
+Settings** (Claude Code asks for them when you install, too). A change applies right away.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -74,10 +74,12 @@ Answer `y` to add the marketplace, then pick a scope (user scope loads it in eve
 claude plugin install usage-bar --marketplace sudosamir/usage-bar
 ```
 
-In the desktop app, where `/plugin` does not run: click **+** next to the prompt box, then **Plugins**, **Add marketplace**
-with `sudosamir/usage-bar`, then **Add plugin**.
+In the desktop app, where `/plugin` does not run: open the **Code** tab, then **Plugins** in the sidebar, **Add ▾**,
+**Add marketplace**; enter `sudosamir/usage-bar` and press **Sync**, then open **Usage bar** and press **Add**. (The
+Code tab needs you signed in: if adding fails, sign out and back in.) Its settings are under **Plugins → Usage bar →
+Settings**.
 
-Then open a new Claude session in VS Code. The bar starts with your 5-hour usage, its reset, the pace, context, cost
+Then open a new Claude Code session in VS Code or the desktop app's Code tab. The bar starts with your 5-hour usage, its reset, the pace, context, cost
 estimate and git branch; press its **⚙** to add more, or pick a preset.
 
 ## Update
@@ -97,7 +99,10 @@ auto-update for the `usage-bar` marketplace: `/plugin` in a terminal session, th
 - Token totals are the whole session's: when the mod loads, it reads them from the session's transcript files on your
   machine (subagents included), then adds each turn. A session reopened from History shows its totals right away.
 - The 5h/7d limits appear on Claude subscriptions after the first reply; with an API key they show `—`.
-- Colors follow your VS Code theme, light or dark. Tested with Claude Code 2.1.346 in the VS Code extension.
+- Colors follow your VS Code theme, light or dark. Tested with Claude Code 2.1.346 in the VS Code extension and the
+  desktop app's Code tab.
+- It runs in local sessions only: VS Code, the desktop app's Code tab, and the terminal (when turned on). Cloud sessions
+  (on the web, or **Cloud** in the desktop app) start on Anthropic's servers without your plugins, so no bar shows there.
 
 ## Development
 The mod lives in `plugins/usage-bar/` (one TypeScript hooks module, no dependencies):

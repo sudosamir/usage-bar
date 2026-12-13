@@ -1264,18 +1264,23 @@ export const register: Register = (on, options) => {
             return off.length === 0
               ? []
               : [
-                  <Box key={`group-${title}`} flexDirection="row" columnGap={2} flexWrap="wrap">
-                    <Box width={8}>
+                  <Box key={`group-${title}`} flexDirection="row" columnGap={2}>
+                    <Box width={8} flexShrink={0}>
                       <Text dimColor>{title}</Text>
                     </Box>
-                    {off.map(id => (
-                      <Button key={`add-${id}`} label={`+ ${ITEM_NAMES[id]}`} onPress={() => change(list => added(list, id))} />
-                    ))}
+                    <Box key={`adds-${title}`} flexDirection="row" columnGap={2} flexWrap="wrap" flexShrink={1}>
+                      {off.map(id => (
+                        <Button key={`add-${id}`} label={`+ ${ITEM_NAMES[id]}`} onPress={() => change(list => added(list, id))} />
+                      ))}
+                    </Box>
                   </Box>,
                 ]
           })}
         </Box>
-        <Text dimColor>Colors, number style and the terminal are in /config.</Text>
+        <Text dimColor>
+          Colors, number style and the terminal are in{' '}
+          {e.surface === 'desktop' ? 'Plugins → Usage bar → Settings' : '/config'}.
+        </Text>
         {isConfirming ? (
           <Box key="actions" flexDirection="row" columnGap={2} alignItems="center" flexWrap="wrap">
             <Text>Reset the bar to the default?</Text>
