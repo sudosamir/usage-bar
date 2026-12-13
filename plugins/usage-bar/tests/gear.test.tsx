@@ -125,7 +125,8 @@ test('Up, Down and To top move the selected item among those on the bar; the sel
   await pane.press({ key: 'top' })
   expect(await itemsShown(bar)).toEqual(['5h', '↑', 'ctx', '7d'])
 
-  await pane.press({ key: 'reset' }) // the default: 5h usage, its reset, pace, context, cost, branch
+  await pane.press({ key: 'reset' })
+  await pane.press({ key: 'reset-yes' }) // the default: 5h usage, its reset, pace, context, cost, branch
   expect(await itemsShown(bar)).toEqual(['5h', 'limit in', 'ctx'])
   await bar.unmount()
   await pane.unmount()
@@ -147,7 +148,7 @@ test('clicking an item selects it and shows the move toolbar; clicking it again 
   await pane.unmount()
 })
 
-test('“Add to the bar” lists the items not shown, in groups, each with a sample of what it draws', async ($, on) => {
+test('“Add to the bar” lists the items not shown, in groups; the rows above show each item as it is now', async ($, on) => {
   storeHolds(on, CLASSIC_LAYOUT)
   await session($, on)
 
@@ -168,7 +169,7 @@ test('“Add to the bar” lists the items not shown, in groups, each with a sam
     'add-mcp',
     'add-clock',
   ])
-  expect(texts).toContain('5h ▬▬ 58%') // the 5-hour usage's sample, on its row
+  expect(texts).toContain('58%') // the 5-hour usage as it is now, on its row
   await pane.unmount()
 })
 
@@ -227,7 +228,9 @@ test('a selected item shows what it does, under its row; unselected, the descrip
   expect(pace.length).toBe(1)
   expect(pace[0]).toMatch(/average rate/)
   // It sits right under the selected row: the row's Box is followed by the description's.
-  const keys = (await pane.findAll({ type: 'Box' })).map(box => box.key).filter(key => key !== undefined && key !== null)
+  const keys = (await pane.findAll({ type: 'Box' }))
+    .map(box => box.key)
+    .filter(key => typeof key === 'string' && (key.startsWith('on-') || key.startsWith('about-')))
   expect(keys[keys.indexOf('on-pace') + 1]).toBe('about-pace')
 
   await pane.press({ key: 'pick-five' })
@@ -268,6 +271,35 @@ test('a fresh install shows the default bar: 5h usage, its reset, pace, context,
   // Reset to default brings back the same, after any change.
   await pane.press({ key: 'preset-everything' })
   await pane.press({ key: 'reset' })
+  await pane.press({ key: 'reset-yes' })
   expect((await pane.findAll({ type: 'Button' })).map(b => b.key).filter(k => k?.startsWith('pick-')).map(k => k?.slice(5))).toEqual(onBar)
+  await pane.unmount()
+})
+
+test('To end moves the selected item to the end of the bar; the last item has none', async ($, on) => {
+  storeHolds(on, CLASSIC_LAYOUT)
+  await session($, on)
+  const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  const onBar = async () => (await pane.findAll({ type: 'Button' })).map(b => b.key).filter(k => k?.startsWith('pick-')).map(k => k?.slice(5))
+
+  await pane.press({ key: 'pick-sevenReset' })
+  expect(await pane.find({ type: 'Button', key: 'bottom' })).toBeUndefined()
+  await pane.press({ key: 'pick-ctx' })
+  expect((await pane.find({ type: 'Button', key: 'bottom' }))?.text).toBe('⤓ To end')
+  await pane.press({ key: 'bottom' })
+  expect(await onBar()).toEqual(['tokens', 'five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'ctx'])
+  expect((await pane.find({ type: 'Button', key: 'pick-ctx' }))?.text).toMatch(/^▶/) // still selected
+  await pane.unmount()
+})
+
+test('the pane ends with links to the GitHub repository and the author’s website', async ($, on) => {
+  storeHolds(on)
+  await session($, on)
+  const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  const links = (await pane.findAll({ type: 'Link' })).map(link => [link.props.href, link.text])
+  expect(links).toEqual([
+    ['https://github.com/sudosamir9/usage-bar', 'GitHub'],
+    ['https://sudosamir.com', 'sudosamir.com'],
+  ])
   await pane.unmount()
 })

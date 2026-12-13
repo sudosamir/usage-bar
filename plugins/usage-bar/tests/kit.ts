@@ -88,7 +88,8 @@ export const sessionIs = (on: On, now: () => { id: string; transcriptPath: strin
 export const filesAre = (on: On, files: Record<string, string>) => {
   const reads: string[] = []
   on('fs.read', (_, e) => {
-    const text = files[e.path]
+    // `plugin.json` stands for the mod's own manifest, wherever its folder is.
+    const text = files[e.path] ?? (e.path.endsWith('/.claude-plugin/plugin.json') ? files['plugin.json'] : undefined)
     if (text === undefined) throw new Error(`ENOENT: no such file, open '${e.path}'`)
     reads.push(e.path)
     const from = e.offset ?? 0
@@ -193,7 +194,8 @@ export const START = { cwd: '/work', surface: 'vscode', isInteractive: true } as
 export const TRANSCRIPT = '/home/u/.claude/projects/-work/s1.jsonl'
 
 /**
- * A started session whose saved layout ticks `items` (the rest as a fresh layout has them), in a wide panel. `files`
+ * A started session whose saved layout ticks `items` (the rest as a fresh layout has them; none: nothing saved, the default
+ * bar), in a wide panel. `files`
  * are its transcript files, the main one at TRANSCRIPT (none: a session with no transcript). `beneath` registers the
  * test's own stand-ins, before the first call on `$`.
  */
@@ -206,7 +208,7 @@ export const startShowing = async (
 ) => {
   const clock = mock.clock(on, { now: NOW })
   usageIs(on, 21, 38, 12, setup.resets, setup.usage)
-  const store = storeHolds(on, items.map(id => ({ id, on: true })), setup.store)
+  const store = storeHolds(on, items.length === 0 ? undefined : items.map(id => ({ id, on: true })), setup.store) // none: nothing saved
   filesAre(on, files ?? {})
   sessionIs(on, () => ({ id: 's1', transcriptPath: files === undefined ? '' : TRANSCRIPT }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))

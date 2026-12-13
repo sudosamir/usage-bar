@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { BAND, CLASSIC_LAYOUT, layoutIs, NOW, sessionIs, shownTokens, storeHolds, turn, usageIs } from './kit'
 
-test('VS Code: context, tokens summed over turns and agents, the 5h and 7d limits', async ($, on) => {
+test('VS Code: context, tokens summed over turns and agents, the 5h and 7d limits', { options: { numbers: 'full' } }, async ($, on) => {
   mock.clock(on, { now: NOW })
   layoutIs(on)
   usageIs(on, 21, 38, 12)

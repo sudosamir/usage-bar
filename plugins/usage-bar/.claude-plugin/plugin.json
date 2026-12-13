@@ -1,6 +1,6 @@
 {
   "name": "usage-bar",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "A row above the prompt with your Claude usage: context, tokens, 5h/7d limits with resets and pace, cost estimate, session time, prompts, tool calls, MCP and more; pick and order the items in its ⚙ pane",
   "author": {
     "name": "sudosamir.com",
@@ -29,13 +29,13 @@
     "numbers": {
       "type": "string",
       "title": "Token numbers",
-      "description": "auto: in full (12,614,230) while the panel has room, else compact (12.6M). full: always in full. compact: always compact.",
+      "description": "compact (the default): always short (12.6M), the full count a click away. full: always in full (12,614,230). auto: in full while the panel has room, else compact.",
       "options": [
         "auto",
         "full",
         "compact"
       ],
-      "default": "auto"
+      "default": "compact"
     },
     "terminal": {
       "type": "boolean",

@@ -34,7 +34,7 @@ const bigSession = async (...[$, on]: Parameters<TestBody>) => {
   await $.turn.complete(turn(14_230, 12_000_000, 600_000, 102_220))
 }
 
-test('a wide panel, or one not measured yet, shows every detail on one row', async ($, on) => {
+test('a wide panel, or one not measured yet, shows every detail on one row', { options: { numbers: 'auto' } }, async ($, on) => {
   await bigSession($, on)
 
   for (const bodyColumns of [200, 0]) {
@@ -53,7 +53,7 @@ test('a wide panel, or one not measured yet, shows every detail on one row', asy
   }
 })
 
-test('narrowing the panel drops one detail at a time, least useful first, then splits into two rows', async ($, on) => {
+test('narrowing the panel drops one detail at a time, least useful first, then splits into two rows', { options: { numbers: 'auto' } }, async ($, on) => {
   await bigSession($, on)
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 140 } })
 
@@ -95,7 +95,7 @@ test('narrowing the panel drops one detail at a time, least useful first, then s
   await ui.unmount()
 })
 
-test('compact numbers keep three figures at most and round to the next unit', async ($, on) => {
+test('compact numbers keep three figures at most and round to the next unit', { options: { numbers: 'auto' } }, async ($, on) => {
   mock.clock(on, { now: NOW })
   layoutIs(on)
   usageIs(on, 23, 58, 23)
