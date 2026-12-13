@@ -47,7 +47,7 @@ export const usageIs = (
 /** The items most tests draw: context, tokens and both limits with their resets and the pace. */
 export const CLASSIC = ['ctx', 'tokens', 'five', 'fiveReset', 'pace', 'seven', 'sevenReset'] as const
 /** Every item, in the mod's first order. */
-export const ALL_ITEMS = ['ctx', 'tokens', 'five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'time', 'worked', 'prompts', 'edits', 'branch', 'clock', 'last', 'cost', 'agents', 'mcp', 'tools'] as const
+export const ALL_ITEMS = ['ctx', 'tokens', 'five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'time', 'worked', 'prompts', 'edits', 'branch', 'clock', 'last', 'cost', 'agents', 'mcp', 'tools', 'model', 'effort', 'title'] as const
 /** A whole saved layout with CLASSIC on and every other item off, so nothing is filled in from the default. */
 export const CLASSIC_LAYOUT = ALL_ITEMS.map(id => ({ id, on: (CLASSIC as readonly string[]).includes(id) }))
 
@@ -94,6 +94,11 @@ export const filesAre = (on: On, files: Record<string, string>) => {
     reads.push(e.path)
     const from = e.offset ?? 0
     return { value: text.slice(from, e.length === undefined ? undefined : from + e.length) }
+  })
+  on('fs.stat', (_, e) => {
+    const text = files[e.path]
+    if (text === undefined) throw new Error(`ENOENT: no such file, stat '${e.path}'`)
+    return { value: { kind: 'file' as const, size: text.length, mtimeMs: 0, isLink: false } }
   })
   on('fs.list', (_, e) => {
     const dir = `${e.path.replace(/\/$/, '')}/`

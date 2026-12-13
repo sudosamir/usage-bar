@@ -129,7 +129,7 @@ test('presets in the ⚙ pane set the bar in one click', async ($, on) => {
   await pane.press({ key: 'preset-session' })
   expect(await onBar()).toEqual(['ctx', 'tokens', 'time', 'worked', 'prompts', 'last', 'cost'])
   await pane.press({ key: 'preset-everything' })
-  expect((await onBar()).length).toBe(18)
+  expect((await onBar()).length).toBe(21)
   await pane.unmount()
   await ui.unmount()
 })

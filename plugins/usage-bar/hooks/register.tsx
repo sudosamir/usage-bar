@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register, SessionRateLimit } from 'claude-code'
 
-import type { ItemId, Layout, Repo, Tally, Undo } from '../types'
+import type { ItemId, Layout, Repo, Running, Tally, Undo } from '../types'
 
 // A row in the band above the prompt with the person's Claude usage: context, tokens, the 5h/7d limits and the items
 // they add in the ⚙ pane. Drawn in VS Code, the desktop app and mobile; in the terminal only when the person turns that
@@ -31,9 +31,10 @@ const undo = atom({ plugin: 'usage-bar', key: 'undo' } as const, null as Undo | 
 const UNDO_MS = 10_000
 const repo = atom({ plugin: 'usage-bar', key: 'repo' } as const, { known: false, isRepo: false, label: '', dirty: false })
 const tick = atom({ plugin: 'usage-bar', key: 'tick' } as const, 0)
+const running = atom({ plugin: 'usage-bar', key: 'running' } as const, { model: '', effort: '', title: '' } as Running)
 
 /** The items the bar can show, in their first order, and their names in the ⚙ pane. */
-const ITEMS: readonly ItemId[] = ['ctx', 'tokens', 'five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'time', 'worked', 'prompts', 'edits', 'branch', 'clock', 'last', 'cost', 'agents', 'mcp', 'tools']
+const ITEMS: readonly ItemId[] = ['ctx', 'tokens', 'five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'time', 'worked', 'prompts', 'edits', 'branch', 'clock', 'last', 'cost', 'agents', 'mcp', 'tools', 'model', 'effort', 'title']
 const ITEM_NAMES: Readonly<Record<ItemId, string>> = {
   ctx: 'Context window',
   tokens: 'Tokens in / out',
@@ -53,6 +54,9 @@ const ITEM_NAMES: Readonly<Record<ItemId, string>> = {
   agents: 'Running agents',
   mcp: 'MCP servers',
   tools: 'Tool calls',
+  model: 'Model',
+  effort: 'Effort',
+  title: 'Session name',
 }
 /** What each item does, shown under it when it is selected in the ⚙ pane: what it shows, how it counts, its colors. */
 const describe = (id: ItemId, s: Settings): string => {
@@ -94,6 +98,12 @@ const describe = (id: ItemId, s: Settings): string => {
       return 'How many tool calls Claude made this session (reading files, running commands, editing…), subagents included. Click it on the bar for the most used tools.'
     case 'agents':
       return 'How many subagents are working right now. Click it on the bar to see what each one is doing.'
+    case 'model':
+      return 'The model answering in this session, as /model sets it. If a fallback model answers instead, it shows here.'
+    case 'effort':
+      return 'How hard the model thinks: the effort level of the session’s last request (low, medium, high…). A dash until Claude first answers.'
+    case 'title':
+      return 'This session’s name, as the session list shows it, cut to fit. A rename shows within 15 seconds.'
   }
 }
 
@@ -101,8 +111,9 @@ const describe = (id: ItemId, s: Settings): string => {
 const GROUPS: readonly (readonly [string, readonly ItemId[]])[] = [
   ['Limits', ['five', 'fiveReset', 'pace', 'seven', 'sevenReset']],
   ['Context', ['ctx', 'tokens', 'cost']],
-  ['Session', ['time', 'worked', 'prompts', 'last']],
+  ['Session', ['time', 'worked', 'prompts', 'last', 'title']],
   ['Work', ['edits', 'branch', 'agents', 'tools']],
+  ['Model', ['model', 'effort']],
   ['Other', ['mcp', 'clock']],
 ]
 /** One-click layouts in the ⚙ pane: these items on, in this order; every other item off. */
@@ -300,6 +311,9 @@ type Figures = {
   agents: number
   mcp: { working: number; total: number } | null
   tools: number
+  model: string
+  effort: string
+  title: string
 }
 
 /**
@@ -328,6 +342,9 @@ const partCells = (f: Figures, d: Detail, room: Room): Record<ItemId, number> =>
   agents: f.agents === 0 ? 9 : agentsText(f.agents).length,
   mcp: f.mcp === null ? 1 : f.mcp.total === 0 ? 6 : 4 + `${f.mcp.working}/${f.mcp.total}`.length,
   tools: String(f.tools).length + 6,
+  model: 6 + f.model.length,
+  effort: 7 + f.effort.length,
+  title: 5 + f.title.length,
   seven: 3 + f.seven.length,
   sevenReset: 2 + (f.sevenReset ?? '—').length,
 })
@@ -432,6 +449,24 @@ const gaugeGlyphs = (percent: number): string => {
   const filled = Math.min(5, Math.max(percent > 0 ? 1 : 0, Math.floor((percent * 5) / 100)))
   return '█'.repeat(filled) + '░'.repeat(5 - filled)
 }
+
+/**
+ * A model as people say it: `claude-opus-5-5[1m]` is “Opus 5.5”, `claude-sonnet-4-20250514` “Sonnet 4” (a date is no
+ * version). Any other name (an alias, a custom model) as it came, capitalized.
+ */
+const modelName = (raw: string): string => {
+  const id = raw.replace(/\[[^\]]*\]$/, '').trim()
+  const m = /^(?:claude-)?(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2})(?!\d))?/i.exec(id)
+  if (m !== null) {
+    const family = m[1] ?? ''
+    return `${family.charAt(0).toUpperCase()}${family.slice(1).toLowerCase()} ${m[2]}${m[3] === undefined ? '' : `.${m[3]}`}`
+  }
+  return id === '' ? '—' : `${id.charAt(0).toUpperCase()}${id.slice(1)}`
+}
+
+/** How long the session's name may be on the bar before it is cut with an ellipsis. */
+const TITLE_CELLS = 30
+const titleOf = (title: string): string => (title === '' ? '—' : title.length <= TITLE_CELLS ? title : `${title.slice(0, TITLE_CELLS - 1)}…`)
 
 const promptsWord = (n: number): string => (n === 1 ? 'prompt' : 'prompts')
 
@@ -676,6 +711,41 @@ const seed = async ($: EngineInterface, session: string, transcriptPath: string)
   await update($, tokens, (): Tally => ({ session, ...counted }))
 }
 
+/** How much of the transcript's end is read for the session's name. */
+const TAIL = 256 * 1024
+
+/**
+ * The session's name from the end of its transcript, where Claude Code keeps writing it: the person's rename
+ * (`custom-title`) over the generated one (`ai-title`). Read here as well as from the prompt event, which another plugin
+ * may keep from this one.
+ */
+const titleFromTranscript = async ($: EngineInterface, transcriptPath: string): Promise<void> => {
+  // Read only while the name is on the bar.
+  if (transcriptPath === '' || !(await read($, layout)).some(item => item.id === 'title' && item.on)) return
+  const { size } = await $.fs.stat(transcriptPath)
+  const tail = await $.fs.read(transcriptPath, { offset: Math.max(0, size - TAIL), length: TAIL })
+  let generated = ''
+  let given = ''
+  for (const line of tail.split('\n')) {
+    if (!line.includes('-title"')) continue
+    try {
+      const row = JSON.parse(line) as { type?: unknown; aiTitle?: unknown; customTitle?: unknown }
+      if (row.type === 'ai-title' && typeof row.aiTitle === 'string') generated = row.aiTitle
+      if (row.type === 'custom-title' && typeof row.customTitle === 'string') given = row.customTitle
+    } catch {
+      // the first line of the tail may be cut
+    }
+  }
+  const title = given !== '' ? given : generated
+  if (title !== '') await update($, running, now => (now.title === title ? now : { ...now, title }))
+}
+
+/** The session's name, as `titleFromTranscript` reads it for the session on now. */
+const followTitle = async ($: EngineInterface): Promise<void> => {
+  const { transcriptPath } = await $.session.info()
+  await titleFromTranscript($, transcriptPath)
+}
+
 /** Reads the session's totals if they are another session's: a /clear or a switch whose start event never came. */
 const followSession = async ($: EngineInterface): Promise<void> => {
   const [session, { transcriptPath }] = await Promise.all([$.session.id(), $.session.info()])
@@ -758,6 +828,9 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
   const pace = paceOf(five, now, settings)
 
   const here = await read($, repo)
+  // The model before the first request: the session's, as /model sets it.
+  const kept_ = await read($, running)
+  const now_: Running = kept_.model !== '' ? kept_ : { ...kept_, model: await $.session.model().catch(() => '') }
   // Outside a git repository the branch item leaves the bar (the ⚙ pane still lists it).
   const onBar = shown.filter(id => id !== 'branch' || !(here.known && !here.isRepo))
   const figures: Figures = {
@@ -787,6 +860,9 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
     agents: agents.filter(agent => isAtWork(agent.status)).length,
     mcp: servers === undefined ? null : { working: live.filter(server => server.state === 'connected').length, total: live.length },
     tools: Object.values(used.tools).reduce((sum, n) => sum + n, 0),
+    model: modelName(now_.model),
+    effort: now_.effort === '' ? '—' : now_.effort,
+    title: titleOf(now_.title),
   }
   /** What a click on an item says, in words. */
   const detailsOf = async (id: ItemId): Promise<string[]> => {
@@ -875,6 +951,12 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
         return [new Date(now).toDateString()]
       case 'last':
         return [used.lastTurnMs === null ? 'No turn yet.' : `Claude’s last turn took ${figures.last}.`]
+      case 'model':
+        return [`Model: ${now_.model === '' ? 'not known yet' : now_.model}, as the last request named it.`]
+      case 'effort':
+        return [figures.effort === '—' ? 'No request yet: the effort shows once Claude answers.' : `Effort ${figures.effort} on the last request.`]
+      case 'title':
+        return [now_.title === '' ? 'This session has no name yet.' : `This session is named “${now_.title}”.`]
     }
   }
 
@@ -980,6 +1062,9 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
               </Text>,
             ],
     tools: () => [<Text bold tabular>{String(figures.tools)}</Text>, sp, tap('tools', figures.tools === 1 ? 'tool' : 'tools')],
+    model: () => [tap('model', 'model'), sp, figures.model === '—' ? dash : <Text bold>{figures.model}</Text>],
+    effort: () => [tap('effort', 'effort'), sp, figures.effort === '—' ? dash : <Text bold>{figures.effort}</Text>],
+    title: () => [tap('title', 'chat'), sp, figures.title === '—' ? dash : <Text bold>{figures.title}</Text>],
     agents: () =>
       figures.agents === 0
         ? [tap('agents', 'no agents')]
@@ -1025,6 +1110,7 @@ export const register: Register = (on, options) => {
     $.clock.every(15_000, () => {
       void update($, tick, n => n + 1)
       void followSession($).catch(() => undefined)
+      void followTitle($).catch(() => undefined)
       void watchResets($, settings.resetAlerts).catch(() => undefined)
     })
     await watchResets($, settings.resetAlerts).catch(() => undefined)
@@ -1036,6 +1122,7 @@ export const register: Register = (on, options) => {
     // earlier version): its totals so far come from the transcript.
     const [session, { transcriptPath }] = await Promise.all([$.session.id(), $.session.info()])
     await seed($, session, transcriptPath)
+    await titleFromTranscript($, transcriptPath).catch(() => undefined)
     return result
   })
 
@@ -1043,6 +1130,8 @@ export const register: Register = (on, options) => {
   on('classic.SessionStart', async ($, e, next) => {
     const result = await next(e)
     folder = e.cwd
+    const title = e.session_title ?? ''
+    await update($, running, () => ({ model: e.model ?? '', effort: '', title })).catch(() => undefined)
     await seed($, e.session_id, e.transcript_path)
     return result
   }).catch(($, e, next) => next(e)) // it only counts: a failure never blocks the start
@@ -1068,6 +1157,7 @@ export const register: Register = (on, options) => {
     if (e.agentId === undefined) {
       await update($, tokens, (t): Tally => ({ ...t, workedMs: t.workedMs + e.durationMs, lastTurnMs: e.durationMs }))
       void refreshRepo($, folder)
+      void followTitle($).catch(() => undefined) // a name is often given after the first turn
     } else {
       await update($, tick, n => n + 1) // an agent finished: the running count moves
     }
@@ -1106,6 +1196,24 @@ export const register: Register = (on, options) => {
     }
     return result
   })
+
+  // Each model request of the main loop: its model (a fallback's too) and effort, for those items.
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId === undefined) {
+      const model = e.model
+      const effort = e.effort === undefined ? '' : String(e.effort)
+      await update($, running, now => (now.model === model && now.effort === effort ? now : { ...now, model, effort })).catch(() => undefined)
+    }
+    return yield* next(e)
+  })
+
+  // The session's name comes with each prompt; a rename shows from the next one.
+  on('classic.UserPromptSubmit', async ($, e, next) => {
+    const result = await next(e)
+    const title = e.session_title
+    if (typeof title === 'string' && title !== '') await update($, running, now => (now.title === title ? now : { ...now, title }))
+    return result
+  }).catch(($, e, next) => next(e)) // it only reads: a failure never blocks the prompt
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if ((e.surface === 'terminal' && !settings.terminal) || e.props.hasSurvey) {
@@ -1176,6 +1284,7 @@ export const register: Register = (on, options) => {
       await update($, layout, how)
       await $.store.set('layout', await read($, layout))
       await refreshRepo($, folder) // the branch may have just been added
+      await followTitle($).catch(() => undefined) // and the session's name
     }
     /** A change Undo can take back for a few seconds: ✕, a preset, Reset. */
     const changeWithUndo = async (how: (list: Layout) => Layout, label: string): Promise<void> => {
