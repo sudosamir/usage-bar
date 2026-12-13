@@ -35,6 +35,9 @@ export type Repo = {
   dirty: boolean
 }
 
+/** The ⚙ pane's last change, for its Undo: the layout before it and what it did. */
+export type Undo = { layout: Layout; label: string; id: number }
+
 /** An item the bar can show. */
 export type ItemId =
   | 'ctx'
@@ -78,6 +81,10 @@ declare module 'claude-code' {
       selected: string
       /** The bar item whose details show under the bar ('' for none). */
       details: string
+      /** The ⚙ pane asks "Reset the bar to the default?" while this is true. */
+      confirm: boolean
+      /** The ⚙ pane's last change, which its Undo takes back for a few seconds; null for none. */
+      undo: Undo | null
     }
   }
 }

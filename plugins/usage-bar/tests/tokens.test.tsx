@@ -9,7 +9,7 @@ import { asked, BAND, CLASSIC_LAYOUT, filesAre, NOW, said, sessionIs, shownToken
 const DIR = '/home/u/.claude/projects/-work'
 const START = { cwd: '/work', surface: 'vscode', isInteractive: true } as const
 
-test('a resumed session shows its whole transcript: subagents included, each message once', async ($, on) => {
+test('a resumed session shows its whole transcript: subagents included, each message once', { options: { numbers: 'full' } }, async ($, on) => {
   mock.clock(on, { now: NOW })
   storeHolds(on, CLASSIC_LAYOUT)
   usageIs(on, 21, 38, 12)
@@ -40,7 +40,7 @@ test('a resumed session shows its whole transcript: subagents included, each mes
   await ui.unmount()
 })
 
-test('a hot reload or a compaction keeps the totals; a cleared conversation counts its own transcript', async ($, on) => {
+test('a hot reload or a compaction keeps the totals; a cleared conversation counts its own transcript', { options: { numbers: 'full' } }, async ($, on) => {
   mock.clock(on, { now: NOW })
   storeHolds(on, CLASSIC_LAYOUT)
   usageIs(on, 21, 38, 12)
@@ -74,7 +74,7 @@ test('a hot reload or a compaction keeps the totals; a cleared conversation coun
   await ui.unmount()
 })
 
-test('totals an earlier version counted from load are replaced by the transcript’s', async ($, on) => {
+test('totals an earlier version counted from load are replaced by the transcript’s', { options: { numbers: 'full' } }, async ($, on) => {
   mock.clock(on, { now: NOW })
   storeHolds(on, CLASSIC_LAYOUT)
   usageIs(on, 21, 38, 12)
@@ -95,7 +95,7 @@ test('totals an earlier version counted from load are replaced by the transcript
   await ui.unmount()
 })
 
-test('a tally v0.2 kept, without prompts or working time, is read again from the transcript', async ($, on) => {
+test('a tally v0.2 kept, without prompts or working time, is read again from the transcript', { options: { numbers: 'full' } }, async ($, on) => {
   mock.clock(on, { now: NOW })
   storeHolds(on, CLASSIC_LAYOUT)
   usageIs(on, 21, 38, 12)
@@ -116,7 +116,7 @@ test('a tally v0.2 kept, without prompts or working time, is read again from the
   await ui.unmount()
 })
 
-test('a transcript over 4 MiB is read in pieces, a row cut between two pieces counted once', async ($, on) => {
+test('a transcript over 4 MiB is read in pieces, a row cut between two pieces counted once', { options: { numbers: 'full' } }, async ($, on) => {
   mock.clock(on, { now: NOW })
   storeHolds(on, CLASSIC_LAYOUT)
   usageIs(on, 21, 38, 12)
@@ -139,7 +139,7 @@ test('a transcript over 4 MiB is read in pieces, a row cut between two pieces co
   await ui.unmount()
 })
 
-test('no transcript yet (a new session) or none on this machine: turns still add up from 0', async ($, on) => {
+test('no transcript yet (a new session) or none on this machine: turns still add up from 0', { options: { numbers: 'full' } }, async ($, on) => {
   mock.clock(on, { now: NOW })
   storeHolds(on, CLASSIC_LAYOUT)
   usageIs(on, 21, 38, 12)

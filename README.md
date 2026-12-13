@@ -13,7 +13,7 @@ By default the bar shows the items without *(off until added)*; add the others i
 | Item | Meaning |
 |---|---|
 | ◔ **ctx 21%** | How full the context window is, as a share of the whole window (1M or 200k: click it to see which); Claude Code's own hint counts toward auto-compact instead |
-| **↑ 118,829 ↓ 1,592** | Input tokens (cache reads included) and output tokens this session, subagents included *(off until added)* |
+| **↑ 118.8k ↓ 1.6k** | Input tokens (cache reads included) and output tokens this session, subagents included *(off until added)* |
 | **5h ▬▬▭ 38%** | Your 5-hour usage limit |
 | **↻ 2h 14m** | When the 5-hour window resets (a separate item, so it can be moved or ticked off) |
 | **pace 54%** | Where the 5-hour limit ends up at your average rate so far; `limit in 1h 20m` (red) when that rate hits the limit before the reset |
@@ -40,9 +40,12 @@ custom `statusLine` you already have stays as it is.
 
 ## Settings
 
-**What the bar shows:** press the **⚙** at the right end of the row. "On the bar" lists what's shown: click an item, then
-use ↑ Up, ↓ Down or ⤒ To top under the list; the ✕ at the end of a row removes it. "Add to the bar" lists the rest, grouped; press one to add it at the end. Presets (Minimal, Limits, Session, Everything) set the whole bar in one click.
-Your choice is kept for every session.
+**What the bar shows:** press the **⚙** at the right end of the row. "On the bar" lists what's shown, each item drawn as
+it is right now: click one, then use ↑ Up, ↓ Down, ⤒ To top or ⤓ To end under the list; the ✕ at the end of a row
+removes it. A line under the list says whether the bar fits on one row in your panel. "Add to the bar" lists the rest,
+grouped; press one to add it at the end. Presets (Minimal, Limits, Session, Dev mode, Everything) set the whole bar in
+one click. After ✕, a preset or Reset, **Undo** takes it back for a few seconds; Reset asks first. Opening ⚙ while an
+item's details are showing selects that item. Your choice is kept for every session.
 
 **Colors, numbers, terminal:** each is a row in `/config` (Claude Code asks for them when you install, too). A change
 applies right away.
@@ -51,7 +54,7 @@ applies right away.
 |---|---|---|
 | Yellow from (%) | 60 | A figure turns yellow from this % |
 | Red from (%) | 80 | A figure turns red from this % |
-| Token numbers | `auto` | `auto`: in full while there's room, else compact (`12.6M`); or always `full`, or always `compact` |
+| Token numbers | `compact` | `compact`: always short (`12.6M`), the full count when you click `↑`; `full`: always in full; `auto`: in full while there's room |
 | Toast when a limit resets | on | A short notice when your 5-hour or 7-day limit resets while a session is open |
 | Show in the terminal too | off | Draws the row above the prompt in the terminal as well, with a text pie and gauge (`◔ 23%`, `██░░░ 58%`) |
 
