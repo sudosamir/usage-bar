@@ -65,17 +65,17 @@ They are stored in `~/.claude/settings.json` under `pluginConfigs`.
 At the prompt of a Claude Code terminal session:
 
 ```
-/plugin install usage-bar --marketplace sudosamir9/usage-bar
+/plugin install usage-bar --marketplace sudosamir/usage-bar
 ```
 
 Answer `y` to add the marketplace, then pick a scope (user scope loads it in every session). From a shell:
 
 ```bash
-claude plugin install usage-bar --marketplace sudosamir9/usage-bar
+claude plugin install usage-bar --marketplace sudosamir/usage-bar
 ```
 
 In the desktop app, where `/plugin` does not run: click **+** next to the prompt box, then **Plugins**, **Add marketplace**
-with `sudosamir9/usage-bar`, then **Add plugin**.
+with `sudosamir/usage-bar`, then **Add plugin**.
 
 Then open a new Claude session in VS Code. The bar starts with your 5-hour usage, its reset, the pace, context, cost
 estimate and git branch; press its **⚙** to add more, or pick a preset.

@@ -298,7 +298,7 @@ test('the pane ends with links to the GitHub repository and the author’s websi
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
   const links = (await pane.findAll({ type: 'Link' })).map(link => [link.props.href, link.text])
   expect(links).toEqual([
-    ['https://github.com/sudosamir9/usage-bar', 'GitHub'],
+    ['https://github.com/sudosamir/usage-bar', 'GitHub'],
     ['https://sudosamir.com', 'sudosamir.com'],
   ])
   await pane.unmount()
