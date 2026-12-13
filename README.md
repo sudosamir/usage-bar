@@ -31,7 +31,7 @@ By default the bar shows the items without *(off until added)*; add the others i
 | **MCP 3/4** | MCP servers working out of those set up; yellow while one has failed or waits for sign-in *(off until added)* |
 | **142 tools** | Tool calls Claude made this session, subagents included *(off until added)* |
 
-Click any item on the bar to see its figures in words underneath; click it again, or ✕, to hide them.
+Click any item on the bar to see its figures in words just above it (the row stays where it is, so the same click hides them again); ✕ hides them too.
 
 Figures turn yellow from 60% and red from 80%. The countdowns update every 15 seconds. In a narrow panel the row
 drops its least useful details first (the 7d reset, then exact token counts become `12.6M`, then "ctx", then the

@@ -34,11 +34,15 @@ test('agents: none running reads “no agents”, dim', async ($, on) => {
   await ui.unmount()
 })
 
-test('a click on an item shows its details under the bar; a second click, or ✕, hides them', async ($, on) => {
+test('a click on an item shows its details above the bar; a second click, or ✕, hides them', async ($, on) => {
   const { ui } = await startShowing([$, on], ['cost'], undefined, undefined, { usage: { cost: { usd: 4.2 } } })
   expect(await ui.find({ type: 'Box', key: 'details' })).toBeUndefined()
 
   await ui.press({ key: 'item-five' })
+  // Above the row: the band grows upward from the prompt, so the row (and the item just clicked) stays where it was.
+  const keys = (await ui.findAll({ type: 'Box' })).map(box => box.key).filter(key => key === 'details' || key === 'row' || key?.startsWith('row-'))
+  expect(keys[0]).toBe('details')
+  expect(keys.length).toBeGreaterThan(1)
   const five = (await ui.findAll({ type: 'Text' })).map(t => t.text).join(' ')
   expect(five).toMatch(/5-hour limit 38% used/)
   expect(five).toMatch(/resets at \d\d:\d\d, in 2h 14m/)

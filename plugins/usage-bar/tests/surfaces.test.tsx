@@ -218,3 +218,18 @@ test('0.6.1: squeezed above the prompt in the terminal, the pane offers the full
   await code.unmount()
   await ui.unmount()
 })
+
+test('in the terminal the footer’s links are their addresses alone (it prints a label and the address)', async ($, on) => {
+  const { ui } = await startShowing([$, on], ['five'])
+  const links = async (pane: Pick<Mounted, 'findAll'>) => (await pane.findAll({ type: 'Link' })).map(l => [l.props.href, l.props.label])
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await links(term)).toEqual([
+    ['https://github.com/sudosamir/usage-bar', undefined],
+    ['https://sudosamir.com', undefined],
+  ])
+  await term.unmount()
+  const code = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await links(code)).map(([, label]) => label)).toEqual(['GitHub', 'sudosamir.com'])
+  await code.unmount()
+  await ui.unmount()
+})
