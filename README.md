@@ -30,6 +30,9 @@ By default the bar shows the items without *(off until added)*; add the others i
 | **2 agents** | Subagents still working *(off until added)* |
 | **MCP 3/4** | MCP servers working out of those set up; yellow while one has failed or waits for sign-in *(off until added)* |
 | **142 tools** | Tool calls Claude made this session, subagents included *(off until added)* |
+| **model Opus 5.5** | The model answering in this session; a fallback model shows when one answers *(off until added)* |
+| **effort medium** | The effort level of the session's last model request; `—` until Claude first answers *(off until added)* |
+| **chat Fix the login page** | The session's name, cut to fit (read from the session's transcript within 15 seconds) *(off until added)* |
 
 Click any item on the bar to see its figures in words just above it (the row stays where it is, so the same click hides them again); ✕ hides them too.
 

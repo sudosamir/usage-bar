@@ -58,6 +58,12 @@ export type ItemId =
   | 'agents'
   | 'mcp'
   | 'tools'
+  | 'model'
+  | 'effort'
+  | 'title'
+
+/** What the session runs on, as the terminal status line shows it: '' while not known. */
+export type Running = { model: string; effort: string; title: string }
 
 /** The bar's items in the order shown, each on or off: what the ⚙ pane sets, kept across sessions in `$.store`. */
 export type Layout = readonly { readonly id: ItemId; readonly on: boolean }[]
@@ -85,6 +91,8 @@ declare module 'claude-code' {
       confirm: boolean
       /** The ⚙ pane's last change, which its Undo takes back for a few seconds; null for none. */
       undo: Undo | null
+      /** The main loop's model and effort (from each model request) and the session's name (from each prompt). */
+      running: Running
     }
   }
 }

@@ -146,7 +146,7 @@ test('each group’s “Add” buttons wrap inside their own column, never back 
   expect(row?.props.flexWrap).toBeUndefined()
   const adds = await pane.find({ type: 'Box', key: 'adds-Session' })
   expect({ wrap: adds?.props.flexWrap, shrink: adds?.props.flexShrink }).toEqual({ wrap: 'wrap', shrink: 1 })
-  expect(adds?.text).toMatch(/^\+ Session time.*\+ Claude’s working time.*\+ Prompts you typed.*\+ Last turn$/s)
+  expect(adds?.text).toMatch(/^\+ Session time.*\+ Claude’s working time.*\+ Prompts you typed.*\+ Last turn.*\+ Session name$/s)
   await pane.unmount()
   await ui.unmount()
 })
