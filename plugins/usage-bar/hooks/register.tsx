@@ -31,8 +31,8 @@ const undo = atom({ plugin: 'usage-bar', key: 'undo' } as const, null as Undo | 
 const UNDO_MS = 10_000
 const repo = atom({ plugin: 'usage-bar', key: 'repo' } as const, { known: false, isRepo: false, label: '', dirty: false })
 const tick = atom({ plugin: 'usage-bar', key: 'tick' } as const, 0)
-/** The warnings before a limit, on or off: a switch in the ⚙ pane, as VS Code has no place for a plugin's settings. */
-const warnings = atom({ plugin: 'usage-bar', key: 'warnings' } as const, false)
+/** The warnings before a limit, on until turned off: a switch in the ⚙ pane, as VS Code has no place for a plugin's settings. */
+const warnings = atom({ plugin: 'usage-bar', key: 'warnings' } as const, true)
 const running = atom({ plugin: 'usage-bar', key: 'running' } as const, { model: '', effort: '', title: '' } as Running)
 
 /** The items the bar can show, in their first order, and their names in the ⚙ pane. */
@@ -827,9 +827,9 @@ const claimWindow = async ($: EngineInterface, kind: string, at: number): Promis
  * checks at once show one toast.
  */
 const watchLimits = async ($: EngineInterface, s: Settings): Promise<void> => {
-  // The store has the switch as any session last set it.
+  // The store has the switch as any session last set it; nothing there is on.
   const before = presses.count
-  const isOn = (await $.store.get('warnings').catch(() => undefined)) === true
+  const isOn = (await $.store.get('warnings').catch(() => undefined)) !== false
   if (presses.count !== before) return // pressed meanwhile: what was read is old
   if ((await read($, warnings)) !== isOn) await update($, warnings, () => isOn)
   if (!isOn) return

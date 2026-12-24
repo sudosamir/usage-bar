@@ -4,21 +4,28 @@ import type { TestBody } from 'claude-code/testing'
 import { NOW, START, sessionIs, storeHolds, textsOf, usageIs } from './kit'
 
 // A toast before a limit is hit, or the context is full: from the red threshold, once per window (over all sessions)
-// or per fill of the context. Off until turned on in the ⚙ pane, whose switch is kept in the mod's store: VS Code's /config
+// or per fill of the context. On until turned off in the ⚙ pane, whose switch is kept in the mod's store: VS Code's /config
 // opens VS Code's own settings, so a userConfig field couldn't be reached there.
 
-/** The switch as the ⚙ pane saves it. */
-const ON = { warnings: true }
+/** The switch as the ⚙ pane saves it; nothing saved is on. */
+const OFF = { warnings: false }
 const inMinutes = (minutes: number) => new Date(NOW + minutes * 60_000).toISOString()
 const five = (percentUsed: number, minutes = 134) => ({ kind: 'five_hour', percentUsed, resetsAt: inMinutes(minutes) })
 const seven = (percentUsed: number, minutes = 4560) => ({ kind: 'seven_day', percentUsed, resetsAt: inMinutes(minutes) })
 const context = (percent: number) => ({ window: 200_000, percent, tokens: percent * 2_000 })
 
+const PANE = {
+  plugin: 'usage-bar',
+  component: 'Pane',
+  requestId: 'usage-bar',
+  props: { title: 'usage-bar', isFocused: true, bodyColumns: 60, placement: 'inline', scroll: { offset: 0, bodyRows: 20 }, view: {} },
+} as const
+
 /** A started session with these figures; change `usage` or `session.id`, then `check()` lets the mod look again. */
 const started = async (
   [$, on]: Parameters<TestBody>,
   usage: { rateLimits?: object[]; context?: object },
-  store: Record<string, unknown> = ON,
+  store: Record<string, unknown> = {},
 ) => {
   const clock = mock.clock(on, { now: NOW })
   const toasts: string[] = []
@@ -36,10 +43,19 @@ const started = async (
   return { toasts, usage: figures, session, held, clock, check: () => clock.advance(15_000) }
 }
 
-test('no warning until it is turned on', async ($, on) => {
-  const { toasts, check } = await started([$, on], { rateLimits: [five(85), seven(90)], context: context(95) }, {})
+test('turned off: no warning', async ($, on) => {
+  const { toasts, check } = await started([$, on], { rateLimits: [five(85), seven(90)], context: context(95) }, OFF)
   await check()
   expect(toasts).toEqual([])
+})
+
+test('a fresh install, or an update by someone who never touched the switch: on', async ($, on) => {
+  const { toasts, held } = await started([$, on], { rateLimits: [five(85)] })
+  expect(toasts.length).toBe(1)
+  expect(held.valueOf_('warnings')).toBeUndefined()
+  const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await pane.find({ type: 'Button', key: 'warnings' }))?.text).toBe('Turn off')
+  await pane.unmount()
 })
 
 test('5-hour usage reaching red: one toast, with the time left at this rate', async ($, on) => {
@@ -81,12 +97,12 @@ test('the next window warns again', async ($, on) => {
 })
 
 test('another session warned in this window: no second toast, even if the reset time moved by a second', async ($, on) => {
-  const { toasts } = await started([$, on], { rateLimits: [five(85)] }, { ...ON, 'warned-five_hour': NOW + 134 * 60_000 + 1000 })
+  const { toasts } = await started([$, on], { rateLimits: [five(85)] }, { 'warned-five_hour': NOW + 134 * 60_000 + 1000 })
   expect(toasts).toEqual([])
 })
 
 test('a warning kept from an earlier window doesn’t silence this one', async ($, on) => {
-  const { toasts, held } = await started([$, on], { rateLimits: [five(85)] }, { ...ON, 'warned-five_hour': NOW - 60 * 60_000 })
+  const { toasts, held } = await started([$, on], { rateLimits: [five(85)] }, { 'warned-five_hour': NOW - 60 * 60_000 })
   expect(toasts.length).toBe(1)
   expect(held.valueOf_('warned-five_hour')).toBe(NOW + 134 * 60_000)
 })
@@ -145,15 +161,8 @@ test('a store that can’t be used: still one toast, not one at every check', as
   expect(toasts.length).toBe(1)
 })
 
-const PANE = {
-  plugin: 'usage-bar',
-  component: 'Pane',
-  requestId: 'usage-bar',
-  props: { title: 'usage-bar', isFocused: true, bodyColumns: 60, placement: 'inline', scroll: { offset: 0, bodyRows: 20 }, view: {} },
-} as const
-
 test('the ⚙ pane’s switch: on shows a sample message and is kept; off stops the warnings', async ($, on) => {
-  const { toasts, usage, held, check } = await started([$, on], {}, {})
+  const { toasts, usage, held, check } = await started([$, on], {}, OFF)
   for (const surface of ['vscode', 'desktop', 'terminal', 'mobile'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
     expect([surface, (await pane.find({ type: 'Button', key: 'warnings' }))?.text]).toEqual([surface, 'Turn on'])
@@ -181,7 +190,7 @@ test('the ⚙ pane’s switch: on shows a sample message and is kept; off stops 
 })
 
 test('turned on in another session: this one warns too, and its pane says so', async ($, on) => {
-  const { toasts, held, check } = await started([$, on], { rateLimits: [five(85)] }, {})
+  const { toasts, held, check } = await started([$, on], { rateLimits: [five(85)] }, OFF)
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
   held.put('warnings', true)
   await check()
@@ -205,7 +214,7 @@ test('the switch pressed while a check is reading the old value: the press stand
     }
     return answer
   })
-  const { check } = await started([$, on], {}, {})
+  const { check } = await started([$, on], {}, OFF)
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
   isHeld = true
   const checking = check()
