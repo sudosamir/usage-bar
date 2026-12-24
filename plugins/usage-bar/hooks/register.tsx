@@ -31,6 +31,8 @@ const undo = atom({ plugin: 'usage-bar', key: 'undo' } as const, null as Undo | 
 const UNDO_MS = 10_000
 const repo = atom({ plugin: 'usage-bar', key: 'repo' } as const, { known: false, isRepo: false, label: '', dirty: false })
 const tick = atom({ plugin: 'usage-bar', key: 'tick' } as const, 0)
+/** The warnings before a limit, on or off: a switch in the ⚙ pane, as VS Code has no place for a plugin's settings. */
+const warnings = atom({ plugin: 'usage-bar', key: 'warnings' } as const, false)
 const running = atom({ plugin: 'usage-bar', key: 'running' } as const, { model: '', effort: '', title: '' } as Running)
 
 /** The items the bar can show, in their first order, and their names in the ⚙ pane. */
@@ -788,10 +790,69 @@ const watchResets = async ($: EngineInterface, isOn: boolean): Promise<void> => 
     const at = resetTime(windowOf(usage.rateLimits, kind))
     const seen = resets.get(kind)
     const isDue = seen !== undefined && !seen.isDone && now >= seen.at
-    if (isDue) await $.ui.toast(`usage-bar: your ${name} limit has reset. Full budget again.`)
+    if (isDue) await $.ui.toast(`Your ${name} limit has reset. Full budget again.`)
     if (Number.isFinite(at) && (seen === undefined || seen.at !== at)) resets.set(kind, { at, isDone: now >= at })
     else if (isDue && seen !== undefined) seen.isDone = true
   }
+}
+
+/** How long a warning stays (every app draws the plugin's name beside a toast, so its text doesn't repeat it): longer than a toast's usual 4 seconds, as it is read once. */
+const WARNING_MS = 10_000
+/** Reset times this close are one window's: the service may move one by a moment. */
+const SAME_WINDOW = 60 * 60_000
+/** The context warns again once it fell this many points below the threshold (a compaction, a /clear). */
+const REFILLED = 10
+/** What this load of the module has warned of: each limit's window, by its reset time, and the session whose context is full. */
+const warned = { windows: new Map<string, number>(), context: '' }
+/** Presses of the ⚙ pane's switch: a check that began reading the store before one doesn't undo it. */
+const presses = { count: 0 }
+
+/**
+ * Whether this session is the one to warn of a limit's window: not when another session has, by the reset time kept in
+ * `$.store`. Of two sessions asking at once, one write wins. A store that can't be used doesn't hold a warning back.
+ */
+const claimWindow = async ($: EngineInterface, kind: string, at: number): Promise<boolean> => {
+  try {
+    const held = await $.store.get(`warned-${kind}`, { isVersioned: true })
+    if (typeof held.value === 'number' && Math.abs(held.value - at) < SAME_WINDOW) return false
+    return (await $.store.set(`warned-${kind}`, at, { ifVersion: held.version })).isSet
+  } catch {
+    return true
+  }
+}
+
+/**
+ * A toast when the 5h usage, the 7d usage or the context reaches the red threshold: once per window over all sessions,
+ * and once per session's context until it was emptied. What was warned of is noted before anything is awaited, so two
+ * checks at once show one toast.
+ */
+const watchLimits = async ($: EngineInterface, s: Settings): Promise<void> => {
+  // The store has the switch as any session last set it.
+  const before = presses.count
+  const isOn = (await $.store.get('warnings').catch(() => undefined)) === true
+  if (presses.count !== before) return // pressed meanwhile: what was read is old
+  if ((await read($, warnings)) !== isOn) await update($, warnings, () => isOn)
+  if (!isOn) return
+  const [usage, now, session] = await Promise.all([$.session.usage(), $.clock.now(), $.session.id()])
+  for (const [kind, name] of [['five_hour', '5-hour'], ['seven_day', '7-day']] as const) {
+    const limit = windowOf(usage.rateLimits, kind)
+    const at = resetTime(limit)
+    const percent = Math.round(limit?.percentUsed ?? 0) // as the bar rounds it, so the toast comes as the figure turns red
+    // Without a reset time the window can't be told from the next; one that is over is old news.
+    if (percent < s.alertAt || !Number.isFinite(at) || at <= now) continue
+    if (Math.abs((warned.windows.get(kind) ?? 0) - at) < SAME_WINDOW) continue
+    warned.windows.set(kind, at)
+    if (!(await claimWindow($, kind, at))) continue
+    const pace = kind === 'five_hour' ? paceOf(limit, now, s) : undefined
+    const next = pace?.word === 'limit in' ? `At this rate you reach the limit in ${pace.value}.` : `It resets in ${untilReset(limit, now)}.`
+    const text = percent >= 100 ? `You reached your ${name} limit.` : `Your ${name} usage is at ${percent}%.`
+    await $.ui.toast(`${text} ${next}`, { timeoutMs: WARNING_MS })
+  }
+  const context = usage.context.percent ?? 0
+  if (context >= s.alertAt && warned.context !== session) {
+    warned.context = session
+    await $.ui.toast(`The context is at ${context}%. Finish this task or start a new chat soon.`, { timeoutMs: WARNING_MS })
+  } else if (context < s.alertAt - REFILLED && warned.context === session) warned.context = ''
 }
 
 /** What a drawing site gives the items: the cells across, and whether their labels take clicks. */
@@ -1130,8 +1191,10 @@ export const register: Register = (on, options) => {
       void followSession($).catch(() => undefined)
       void followTitle($).catch(() => undefined)
       void watchResets($, settings.resetAlerts).catch(() => undefined)
+      void watchLimits($, settings).catch(() => undefined)
     })
     await watchResets($, settings.resetAlerts).catch(() => undefined)
+    await watchLimits($, settings).catch(() => undefined)
     $.clock.every(60_000, () => {
       void refreshRepo($, folder)
     })
@@ -1158,6 +1221,7 @@ export const register: Register = (on, options) => {
   on('session.measure', async ($, e, next) => {
     await followSession($).catch(() => undefined)
     await update($, tick, n => n + 1)
+    await watchLimits($, settings).catch(() => undefined)
     return next(e)
   })
 
@@ -1330,6 +1394,7 @@ export const register: Register = (on, options) => {
 
     const last = await read($, undo)
     const isConfirming = await read($, confirm)
+    const isWarning = await read($, warnings)
     const picked = await read($, selected)
     const at = shown.indexOf(picked as ItemId)
     const pick = (id: ItemId) => update($, selected, now => (now === id ? '' : id))
@@ -1569,9 +1634,36 @@ export const register: Register = (on, options) => {
             })}
           </Box>
         </Box>
+        <Box key="warnings-section" flexDirection="column">
+          <Text bold>Warnings</Text>
+          <Box flexDirection="row" columnGap={2} rowGap={1} alignItems="center" flexWrap="wrap" marginTop={1}>
+            <Text dimColor>
+              {isWarning ? 'On: a' : 'Off: no'} message at {settings.alertAt}% of a limit or the context
+            </Text>
+            <Button
+              key="warnings"
+              label={isWarning ? 'Turn off' : 'Turn on'}
+              onPress={async () => {
+                presses.count++
+                await $.store.set('warnings', !isWarning)
+                presses.count++ // a check that read between the two is old as well
+                await update($, warnings, () => !isWarning)
+                if (isWarning) return
+                // A sample, so the person sees where a warning shows; then a real one, if it is due already. It doesn't
+                // say “on”: it may still show once the switch is off again.
+                const sample = `Sample: a warning shows here when your 5-hour limit, 7-day limit or context reaches ${settings.alertAt}%.`
+                await $.ui.toast(sample, { timeoutMs: WARNING_MS })
+                await watchLimits($, settings)
+              }}
+            />
+          </Box>
+        </Box>
         <Text dimColor>
-          Colors, number style and the terminal are in{' '}
-          {e.surface === 'desktop' ? 'Plugins → Usage bar → Settings' : '/config'}.
+          {e.surface === 'desktop'
+            ? 'Colors and numbers are in Plugins → Usage bar → Settings.'
+            : e.surface === 'terminal'
+              ? 'Colors, numbers and the terminal are in /config.'
+              : 'Colors and numbers: type /config in a Claude Code terminal.'}
         </Text>
         {isConfirming ? (
           <Box key="actions" flexDirection="row" columnGap={2} rowGap={1} alignItems="center" flexWrap="wrap">

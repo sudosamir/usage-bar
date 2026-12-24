@@ -79,7 +79,7 @@ test('a toast when the 5-hour limit resets while the session is open, once', asy
   expect(toasts).toEqual([])
   await clock.advance(2 * 60_000)
   expect(toasts.length).toBe(1)
-  expect(toasts[0]).toMatch(/5-hour limit has reset/)
+  expect(toasts[0]).toMatch(/^Your 5-hour limit has reset/) // the app draws the plugin's name before it
   await clock.advance(5 * 60_000)
   expect(toasts.length).toBe(1)
   await ui.unmount()

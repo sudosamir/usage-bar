@@ -63,8 +63,14 @@ a narrow pane puts each item's sample under its name. In the terminal, keys work
 `e` to end, `x` removes the selected item, `z` undoes; where the pane opens above the prompt, `f` (⤢ Full window) gives
 it the whole window.
 
-**Colors, numbers, terminal:** each is a row in `/config`, or in the desktop app under **Plugins → Usage bar →
-Settings** (Claude Code asks for them when you install, too). A change applies right away.
+**Warnings:** off until you press **Turn on** in the ⚙ pane, which shows a sample. Then a short message appears when your
+5-hour usage, 7-day usage or context turns red: "Your 5-hour usage is at 82%. At this rate you reach the limit in 37m."
+Once per 5-hour or 7-day window, however many sessions are open; for the context, once each time it fills up. You see it
+while Claude Code is in view: it is not a system notification.
+
+**Colors, numbers, terminal:** each is a row in `/config` in a Claude Code terminal session, or in the desktop app under
+**Plugins → Usage bar → Settings** (Claude Code asks for them when you install, too). In VS Code, `/config` opens VS Code's
+own settings instead: run `claude` in a terminal and type `/config` there.
 
 | Setting | Default | What it does |
 |---|---|---|

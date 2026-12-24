@@ -186,7 +186,11 @@ export const storeHolds = (
     if (e.key === 'layout') written.push(e.value)
     return { value: ifVersion === undefined ? undefined : { isSet: true, version: now.version + 1 } } as never
   })
-  return Object.assign(written, { valueOf_: (key: string) => held.get(key)?.value })
+  return Object.assign(written, {
+    valueOf_: (key: string) => held.get(key)?.value,
+    /** A write by another session. */
+    put: (key: string, value: unknown) => void held.set(key, { value, version: (held.get(key)?.version ?? 0) + 1 }),
+  })
 }
 
 /** The figures the band shows after ↑ and ↓, each read whole (`find` matches text by inclusion). */

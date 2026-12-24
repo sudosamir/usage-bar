@@ -93,6 +93,8 @@ declare module 'claude-code' {
       undo: Undo | null
       /** The main loop's model and effort (from each model request) and the session's name (from each prompt). */
       running: Running
+      /** The ⚙ pane's switch for the warnings before a limit, as `$.store` holds it for every session. */
+      warnings: boolean
     }
   }
 }

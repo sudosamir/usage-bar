@@ -154,7 +154,9 @@ test('each group’s “Add” buttons wrap inside their own column, never back 
 test('the settings line names where the settings are in each app', async ($, on) => {
   const { ui } = await startShowing([$, on], [])
   for (const [surface, where] of [
-    ['vscode', /are in \/config\./],
+    // VS Code's own /config opens VS Code's settings, which don't hold a plugin's.
+    ['vscode', /type \/config in a Claude Code terminal\./],
+    ['mobile', /type \/config in a Claude Code terminal\./],
     ['terminal', /are in \/config\./],
     ['desktop', /are in Plugins → Usage bar → Settings\./],
   ] as const) {
