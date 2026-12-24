@@ -4,6 +4,8 @@
 
 See your Claude Code limits, context and cost at a glance, right above the prompt.
 
+**Works everywhere:** Claude desktop app, VS Code and terminal.
+
 **VS Code**
 
 ![usage-bar in VS Code: 5h usage, its reset, pace, context, cost estimate, last turn, prompts and git branch](docs/images/bar.png)
@@ -19,6 +21,8 @@ See your Claude Code limits, context and cost at a glance, right above the promp
 ```bash
 claude plugin install usage-bar --marketplace sudosamir/usage-bar
 ```
+
+In the terminal the bar is off at first: type `/config` and turn on **Show in the terminal too**.
 
 **Desktop app:** in the **Code** tab, open **Plugins → Add ▾ → Add marketplace**, enter `sudosamir/usage-bar` and press
 **Sync**. Then open **Usage bar**, press **Add**, and start a new session.
@@ -47,7 +51,7 @@ Press **⚙** at the end of the bar to add, remove or reorder items, or pick a r
 
 **Warnings** are on by default: a short message tells you when a limit or the context reaches 80%. Turn them off in **⚙**.
 
-Colors, number style, reset messages and showing the bar in the terminal (off by default) are in the settings:
+Colors, number style and reset messages are in the settings:
 
 - **Desktop app:** Plugins → Usage bar → Settings
 - **VS Code and terminal:** run `claude` in a terminal and type `/config`
