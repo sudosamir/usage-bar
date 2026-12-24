@@ -873,10 +873,26 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       const date = new Date(time)
       const sameDay = new Date(time).toDateString() === new Date(now).toDateString()
       const when = sameDay ? clockOf(time) : `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][date.getDay()]} ${clockOf(time)}`
-      return `; resets at ${when}, in ${untilReset(limit, now)}`
+      return time < now ? `; reset at ${when}` : `; resets at ${when}, in ${untilReset(limit, now)}`
+    }
+    /** Why a limit shows a dash. The windows come with Claude's answers, and only on a subscription. */
+    const noLimit = (name: string) =>
+      usage.rateLimits.length > 0
+        ? [`Claude’s last answer reported no ${name} limit.`]
+        : [
+            `No ${name} limit reading yet. It normally appears after Claude’s first answer.`,
+            `Using an API key? Then there is no ${name} limit, so this stays empty.`,
+          ]
+    /** Why the pace shows a dash though the 5h usage is known (see paceOf). */
+    const noPace = () => {
+      const time = resetTime(five)
+      if (!Number.isFinite(time)) return 'No reset time was reported, so the pace can’t be told.'
+      if (time < now) return 'This window is over: Claude’s next answer brings the new one.'
+      return `Too early to tell the pace: it shows ${PACE_AFTER} minutes into the 5-hour window.`
     }
     switch (id) {
       case 'ctx':
+        if (ctx === undefined) return ['No context reading yet. It appears after Claude’s first answer.']
         return [
           `Context ${figures.ctx} of the ${figures.window || '—'} window` +
             (usage.context.tokens === undefined ? '.' : ` (${withCommas(usage.context.tokens)} tokens).`),
@@ -890,19 +906,20 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       case 'five':
       case 'fiveReset':
       case 'pace': {
+        if (fivePct === undefined) return noLimit('5-hour')
         const rate =
           pace.word === 'limit in'
             ? `At this rate you reach the limit in ${pace.value}, before the reset.`
             : pace.word === 'limit'
               ? 'The limit is reached.'
               : pace.value === '—'
-                ? 'Too early in the window to tell the pace.'
+                ? noPace()
                 : `At this rate the window ends near ${pace.value}.`
-        return [fivePct === undefined ? 'No 5-hour limit reading yet.' : `5-hour limit ${fivePct}% used${at(five)}.`, rate]
+        return [`5-hour limit ${fivePct}% used${at(five)}.`, rate]
       }
       case 'seven':
       case 'sevenReset':
-        return [sevenPct === undefined ? 'No 7-day limit reading yet.' : `7-day limit ${sevenPct}% used${at(seven)}.`]
+        return sevenPct === undefined ? noLimit('7-day') : [`7-day limit ${sevenPct}% used${at(seven)}.`]
       case 'cost':
         return usage.cost === undefined
           ? ['Claude Code keeps no cost estimate for this session.']

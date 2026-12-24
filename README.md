@@ -40,7 +40,7 @@ By default the bar shows the items without *(off until added)*; add the others i
 | **effort medium** | The effort level of the session's last model request; `—` until Claude first answers *(off until added)* |
 | **chat Fix the login page** | The session's name, cut to fit (read from the session's transcript within 15 seconds) *(off until added)* |
 
-Click any item on the bar to see its figures in words just above it (the row stays where it is, so the same click hides them again); ✕ hides them too.
+Click any item on the bar to see its figures in words just above it (the row stays where it is, so the same click hides them again); ✕ hides them too. A limit, pace or context that shows `—` says there why it has no figure yet.
 
 Figures turn yellow from 60% and red from 80%. The countdowns update every 15 seconds. In a narrow panel the row
 drops its least useful details first (the 7d reset, then exact token counts become `12.6M`, then "ctx", then the
