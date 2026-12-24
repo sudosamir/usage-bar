@@ -73,7 +73,7 @@ declare module 'claude-code' {
     'usage-bar': {
       /**
        * Kept under a shape tag: v0.1.0 stored tokens counted from load, without `session`; v0.2 had no prompts or
-       * working time; v0.3's first had no edits or last turn; v0.4 had prompt-cache fields and no tool counts. A tally of an older shape is declined and read
+       * working time; v0.3's first had no edits or last turn; v0.4 had prompt-cache fields and no tool counts; up to v0.8.1 no edits by shell commands. A tally of an older shape is declined and read
        * again from the transcript.
        */
       tokens: Shaped<Tally>

@@ -21,7 +21,7 @@ const EMPTY: Tally = {
 }
 const tokens = atom({ plugin: 'usage-bar', key: 'tokens' } as const, EMPTY, {
   // An older shape (see the contract in ../types) is declined and read again from the transcript.
-  shape: 'tally-6',
+  shape: 'tally-7',
 })
 const selected = atom({ plugin: 'usage-bar', key: 'selected' } as const, '')
 const details = atom({ plugin: 'usage-bar', key: 'details' } as const, '')
@@ -85,7 +85,7 @@ const describe = (id: ItemId, s: Settings): string => {
     case 'prompts':
       return 'How many prompts you sent this session. Slash commands, tool results and your answers to Claude’s questions don’t count.'
     case 'edits':
-      return 'Lines Claude’s edits added (+, green) and removed (−, red) this session, and how many files they touched. Counts its Edit and Write tools, not files changed by shell commands.'
+      return 'Lines Claude’s edits added (+, green) and removed (−, red) this session, and how many files they touched. Its shell commands count too, where Claude Code reports what they changed.'
     case 'branch':
       return 'The git branch of this session’s folder. A yellow * means uncommitted changes. Checked after each turn and once a minute.'
     case 'clock':
@@ -498,33 +498,72 @@ const clockOf = (now: number): string => {
 /** The lines in a new file's content. */
 const linesIn = (content: string): number => (content === '' ? 0 : content.split('\n').length - (content.endsWith('\n') ? 1 : 0))
 
-/**
- * What an edit tool's record changed: its file and the lines its patch added and removed (a new file's whole
- * content when it has no patch). Undefined for any other record (a read, a command), and for an edit held for review.
- */
-const changeOf = (record: unknown): { file: string; added: number; removed: number } | undefined => {
-  if (typeof record !== 'object' || record === null) return undefined
-  const r = record as { filePath?: unknown; structuredPatch?: unknown; type?: unknown; content?: unknown; staged?: unknown }
-  if (typeof r.filePath !== 'string' || !Array.isArray(r.structuredPatch) || r.staged === true) return undefined
+/** What a tool did to one file. */
+type Change = { readonly file: string; readonly added: number; readonly removed: number }
+
+/** The lines a patch's hunks add and remove. */
+const linesOf = (hunks: readonly unknown[]): { added: number; removed: number } => {
   let added = 0
   let removed = 0
-  for (const hunk of r.structuredPatch as { lines?: unknown }[]) {
+  for (const hunk of hunks as { lines?: unknown }[]) {
     for (const line of Array.isArray(hunk?.lines) ? hunk.lines : []) {
       if (typeof line !== 'string') continue
       if (line.startsWith('+')) added++
       else if (line.startsWith('-')) removed++
     }
   }
-  if (r.structuredPatch.length === 0 && r.type === 'create' && typeof r.content === 'string') added = linesIn(r.content)
-  return { file: r.filePath, added, removed }
+  return { added, removed }
 }
+
+/**
+ * What a shell command changed, by Claude Code's own record of it: the patch of each file it shows, and for files past
+ * those their numbers when given. Commands that ran at the same time each carry the changes of all (`shared`): the
+ * first counts, noted in `counted`.
+ */
+const shellChanges = (diff: object, counted: Set<string>): Change[] => {
+  const d = diff as { files?: unknown; changedFiles?: unknown; changedLines?: unknown; shared?: unknown }
+  const files = (Array.isArray(d.files) ? d.files : []) as { filePath?: unknown; hunks?: unknown }[]
+  if (d.shared === true) {
+    const key = JSON.stringify(files)
+    if (counted.has(key)) return []
+    counted.add(key)
+  }
+  const changes: Change[] = []
+  for (const f of files) {
+    if (typeof f?.filePath === 'string') changes.push({ file: f.filePath, ...linesOf(Array.isArray(f.hunks) ? f.hunks : []) })
+  }
+  const lines = (Array.isArray(d.changedLines) ? d.changedLines : []) as ({ added?: unknown; removed?: unknown } | null)[]
+  ;(Array.isArray(d.changedFiles) ? (d.changedFiles as unknown[]) : []).forEach((file, i) => {
+    if (typeof file !== 'string' || changes.some(change => change.file === file)) return
+    changes.push({ file, added: count(lines[i]?.added), removed: count(lines[i]?.removed) })
+  })
+  return changes
+}
+
+/**
+ * What a tool's record changed: an edit tool's file and the lines its patch added and removed (a new file's whole
+ * content when it has no patch), or a shell command's files. None for any other record (a read, a command that changed
+ * nothing), and for an edit held for review.
+ */
+const changesOf = (record: unknown, counted: Set<string>): Change[] => {
+  if (typeof record !== 'object' || record === null) return []
+  const r = record as { filePath?: unknown; structuredPatch?: unknown; type?: unknown; content?: unknown; staged?: unknown; bashEditDiff?: unknown }
+  if (typeof r.bashEditDiff === 'object' && r.bashEditDiff !== null) return shellChanges(r.bashEditDiff, counted)
+  if (typeof r.filePath !== 'string' || !Array.isArray(r.structuredPatch) || r.staged === true) return []
+  const lines = linesOf(r.structuredPatch)
+  if (r.structuredPatch.length === 0 && r.type === 'create' && typeof r.content === 'string') lines.added = linesIn(r.content)
+  return [{ file: r.filePath, ...lines }]
+}
+
+/** The shared changes counted live, in this load of the module. */
+const countedLive = new Set<string>()
 
 /** The branch as drawn: its name (or a short revision), `no repo`, or a dash before git was asked. */
 const branchOf = (r: Repo): { label: string; dirty: boolean } =>
   !r.known ? { label: '—', dirty: false } : r.isRepo ? { label: r.label, dirty: r.dirty } : { label: 'no repo', dirty: false }
 
 /** A tally with an edit's change added. */
-const withChange = (t: Tally, change: { file: string; added: number; removed: number }): Tally => ({
+const withChange = (t: Tally, change: Change): Tally => ({
   ...t,
   added: t.added + change.added,
   removed: t.removed + change.removed,
@@ -657,6 +696,7 @@ const fromTranscript = async ($: EngineInterface, transcriptPath: string): Promi
     if (isAnswer && turn !== undefined && Number.isFinite(at)) turn.to = Math.max(turn.to, at)
   }
   const toolIds = new Set<string>()
+  const counted = new Set<string>()
   /** Any transcript's rows, subagents' too: tokens, tool calls, and the edits' changes. */
   const add = (line: string) => {
     if (line.includes('"tool_use"')) {
@@ -670,8 +710,7 @@ const fromTranscript = async ($: EngineInterface, transcriptPath: string): Promi
       }
     }
     if (line.includes('"toolUseResult"')) {
-      const change = changeOf(parse(line)?.toolUseResult)
-      if (change !== undefined) {
+      for (const change of changesOf(parse(line)?.toolUseResult, counted)) {
         const { session: _, ...changed } = withChange({ session: '', ...totals }, change)
         totals = changed
       }
@@ -1260,9 +1299,9 @@ export const register: Register = (on, options) => {
       await update($, tokens, (t): Tally => ({ ...t, tools: { ...t.tools, [e.tool]: (t.tools[e.tool] ?? 0) + 1 } })).catch(() => undefined)
     }
     if (result.result !== undefined && result.isError !== true) {
-      const change = changeOf(result.result)
+      const changes = changesOf(result.result, countedLive)
       // Only counts: whatever happens here, the call has run.
-      if (change !== undefined) await update($, tokens, t => withChange(t, change)).catch(() => undefined)
+      if (changes.length > 0) await update($, tokens, t => changes.reduce(withChange, t)).catch(() => undefined)
     }
     return result
   })

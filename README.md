@@ -6,13 +6,20 @@ See your Claude Code limits, context and cost at a glance, right above the promp
 
 **Works everywhere:** Claude desktop app, VS Code and terminal.
 
-**VS Code**
+<p align="center">
+  <b>VS Code</b><br><br>
+  <img src="docs/images/bar.png" alt="usage-bar above the prompt box in VS Code: 5h usage, its reset, time to the limit, context, cost estimate, last turn and prompts">
+</p>
 
-![usage-bar in VS Code: 5h usage, its reset, pace, context, cost estimate, last turn, prompts and git branch](docs/images/bar.png)
+<p align="center">
+  <b>Desktop app</b><br><br>
+  <img src="docs/images/desktop.png" alt="usage-bar above the prompt box in the desktop app, with the ⚙ at its right end">
+</p>
 
-**Desktop app**
-
-![usage-bar above the prompt box in the desktop app, with the ⚙ at its right end](docs/images/desktop.png)
+<p align="center">
+  <b>Terminal</b>, with the Dev mode preset and an item clicked for its details<br><br>
+  <img src="docs/images/terminal.png" alt="usage-bar in the terminal: context, lines changed, tool calls, running agents, MCP servers, last turn and cost estimate, with the details of the lines changed above the bar">
+</p>
 
 ## Install
 
