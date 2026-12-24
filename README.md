@@ -21,11 +21,11 @@ By default the bar shows the items without *(off until added)*; add the others i
 | **↻ 3d 4h** | When the weekly window resets (its own item; the first to go in a narrow panel) *(off until added)* |
 | **session 2h 14m** | How long ago this session began *(off until added)* |
 | **worked 1h 5m** | How long Claude has spent working on your prompts this session *(off until added)* |
-| **12 prompts** | Prompts you sent: not slash commands, tool results or answers to Claude's questions *(off until added)* |
+| **12 prompts** | Prompts you sent: not slash commands, tool results or answers to Claude's questions |
 | **+412 −87 9 files** | Lines Claude's edits added and removed, and the files it edited (its Edit and Write tools; not files changed by shell commands) *(off until added)* |
 | **git main\*** | The git branch of the session's folder; `*` while it has uncommitted changes. Hidden outside a git repository |
 | **18:42** | The time *(off until added)* |
-| **last 1m 12s** | How long Claude's last turn took *(off until added)* |
+| **last 1m 12s** | How long Claude's last turn took |
 | **est. $4.20** | Claude Code's estimate of this session's cost at API prices, as `/cost` shows it: an estimate, not a bill; on a subscription you pay your plan |
 | **2 agents** | Subagents still working *(off until added)* |
 | **MCP 3/4** | MCP servers working out of those set up; yellow while one has failed or waits for sign-in *(off until added)* |

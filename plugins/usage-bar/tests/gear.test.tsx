@@ -129,7 +129,7 @@ test('Up, Down and To top move the selected item among those on the bar; the sel
   expect(await itemsShown(bar)).toEqual(['5h', '↑', 'ctx', '7d'])
 
   await pane.press({ key: 'reset' })
-  await pane.press({ key: 'reset-yes' }) // the default: 5h usage, its reset, pace, context, cost, branch
+  await pane.press({ key: 'reset-yes' }) // the default: 5h usage, its reset, pace, context, cost, last turn, prompts, branch
   expect(await itemsShown(bar)).toEqual(['5h', 'limit in', 'ctx'])
   await bar.unmount()
   await pane.unmount()
@@ -278,12 +278,12 @@ test('the rows are numbered in a column of their own, so 10 and up line up with 
   await pane.unmount()
 })
 
-test('a fresh install shows the default bar: 5h usage, its reset, pace, context, cost, git branch, in that order', async ($, on) => {
+test('a fresh install shows the default bar: 5h usage, its reset, pace, context, cost, last turn, prompts, git branch, in that order', async ($, on) => {
   storeHolds(on) // nothing saved yet
   await session($, on)
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
   const onBar = (await pane.findAll({ type: 'Button' })).map(b => b.key).filter(k => k?.startsWith('pick-')).map(k => k?.slice(5))
-  expect(onBar).toEqual(['five', 'fiveReset', 'pace', 'ctx', 'cost', 'branch'])
+  expect(onBar).toEqual(['five', 'fiveReset', 'pace', 'ctx', 'cost', 'last', 'prompts', 'branch'])
 
   // Reset to default brings back the same, after any change.
   await pane.press({ key: 'preset-everything' })

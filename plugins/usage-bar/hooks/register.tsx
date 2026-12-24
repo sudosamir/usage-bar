@@ -131,9 +131,10 @@ const preset = (ids: readonly ItemId[]) => (list: Layout): Layout => [
 
 /**
  * The bar until the person changes it, in this order: will I hit my limit (5h usage, its reset, the pace), how full is
- * the context, what it costs, where I am. The rest waits in the ⚙ pane, so the row stays short.
+ * the context, what it costs, how long the last turn took, how many prompts so far, where I am. The rest waits in the
+ * ⚙ pane, so the row stays short.
  */
-const DEFAULT_ITEMS: readonly ItemId[] = ['five', 'fiveReset', 'pace', 'ctx', 'cost', 'branch']
+const DEFAULT_ITEMS: readonly ItemId[] = ['five', 'fiveReset', 'pace', 'ctx', 'cost', 'last', 'prompts', 'branch']
 const SHOWN_FIRST: ReadonlySet<ItemId> = new Set(DEFAULT_ITEMS)
 const isItem = (value: unknown): value is ItemId => ITEMS.includes(value as ItemId)
 const DEFAULT_LAYOUT: Layout = preset(DEFAULT_ITEMS)(ITEMS.map(id => ({ id, on: false })))

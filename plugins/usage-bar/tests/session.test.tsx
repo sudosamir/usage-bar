@@ -82,7 +82,7 @@ test('live: a typed prompt counts, a command, a hidden prompt or a notification 
   await ui.unmount()
 })
 
-test('the three items start off: a fresh layout shows none, and the pane offers to add them', async ($, on) => {
+test('a fresh layout shows the prompts, not the session or working time, which the pane offers to add', async ($, on) => {
   mock.clock(on, { now: NOW })
   usageIs(on, 21, 38, 12)
   storeHolds(on)
@@ -91,7 +91,7 @@ test('the three items start off: a fresh layout shows none, and the pane offers 
   await $.session.start(START)
 
   const bar = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await shown(bar)).toEqual({ time: undefined, worked: undefined, prompts: undefined })
+  expect(await shown(bar)).toEqual({ time: undefined, worked: undefined, prompts: '0 prompts' })
   const pane = await $.ui.mount({
     plugin: 'usage-bar',
     component: 'Pane',
@@ -99,7 +99,8 @@ test('the three items start off: a fresh layout shows none, and the pane offers 
     surface: 'vscode',
     props: { title: 'usage-bar', isFocused: true, bodyColumns: 60, placement: 'inline', scroll: { offset: 0, bodyRows: 20 }, view: {} },
   })
-  for (const id of NEW_ITEMS) expect(await pane.find({ type: 'Button', key: `add-${id}` })).toBeDefined()
+  for (const id of ['time', 'worked']) expect(await pane.find({ type: 'Button', key: `add-${id}` })).toBeDefined()
+  expect(await pane.find({ type: 'Button', key: 'add-prompts' })).toBeUndefined() // on the bar already
   await pane.unmount()
   await bar.unmount()
 })
