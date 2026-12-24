@@ -1263,6 +1263,13 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
   return { shown, rows, d, figures, draw, detailsOf }
 }
 
+/**
+ * The ⚙ pane's height in VS Code. Its new look draws buttons taller, with a margin, while a pane's content fits, and
+ * low once it doesn't, so zooming moved the rows apart. In a box with a height they are always low; a percentage of the
+ * pane's own open height sets none, and `100%` is the one value the look leaves out.
+ */
+const SNUG = '99%'
+
 export const register: Register = (on, options) => {
   const settings = settingsOf(options)
   /** The session's folder, for git. */
@@ -1648,7 +1655,7 @@ export const register: Register = (on, options) => {
         : ''
 
     return (
-      <Box flexDirection="column" rowGap={1}>
+      <Box flexDirection="column" rowGap={1} {...(e.surface === 'vscode' ? { height: SNUG } : {})}>
         <Box key="list" flexDirection="column">
           <Box key="heading" flexDirection="row" columnGap={1} rowGap={1} flexWrap="wrap" alignItems="center" marginBottom={1}>
             <Text bold>On the bar</Text>

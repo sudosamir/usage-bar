@@ -240,3 +240,18 @@ test('in the terminal the footer’s links are their addresses alone (it prints 
   await code.unmount()
   await ui.unmount()
 })
+
+test('VS Code: the pane sits in a box with a height, so zooming doesn’t move its rows apart; the other apps get none', async ($, on) => {
+  const { ui } = await startShowing([$, on], [])
+  const heightOn = async (surface: 'vscode' | 'desktop' | 'terminal' | 'mobile') => {
+    const pane = await $.ui.mount({ ...PANE, surface })
+    const { props } = (await pane.drawn()) as { props?: { height?: unknown } }
+    await pane.unmount()
+    return props?.height
+  }
+  const height = await heightOn('vscode')
+  expect(height).toMatch(/^\d+%$/) // a percentage of an open height: it clips and stretches nothing
+  expect(height).not.toBe('100%') // the one height VS Code's new look takes for none
+  for (const surface of ['desktop', 'terminal', 'mobile'] as const) expect([surface, await heightOn(surface)]).toEqual([surface, undefined])
+  await ui.unmount()
+})
