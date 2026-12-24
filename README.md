@@ -61,7 +61,7 @@ running agents, tool calls, MCP servers and a clock.
 Press **⚙** at the end of the bar to add, remove or reorder items, or pick a ready-made preset. Your choice is saved.
 
 <p align="center">
-  <img src="docs/images/pane-desktop.png" width="520" alt="The ⚙ pane in the desktop app: the items on the bar with their current values, one selected to move it, the presets, the items to add, and the switches for warnings and sound">
+  <img src="docs/images/settings-desktop.png" width="520" alt="The ⚙ pane in the desktop app: the items on the bar with their current values, one selected to move it, the presets, the items to add, and the switches for warnings and sound">
 </p>
 
 <details>
@@ -69,7 +69,7 @@ Press **⚙** at the end of the bar to add, remove or reorder items, or pick a r
 
 <p align="center">
   <b>VS Code</b>, with the Dev mode preset<br><br>
-  <img src="docs/images/pane-vscode.png" width="520" alt="The ⚙ pane in VS Code: the Dev mode preset ticked, the items to add, and the switches for warnings and sound">
+  <img src="docs/images/settings-vscode.png" width="520" alt="The ⚙ pane in VS Code: the Dev mode preset ticked, the items to add, and the switches for warnings and sound">
 </p>
 
 <p align="center">
