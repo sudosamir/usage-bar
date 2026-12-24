@@ -69,7 +69,7 @@ Press **⚙** at the end of the bar to add, remove or reorder items, or pick a r
 
 <p align="center">
   <b>VS Code</b>, with the Dev mode preset<br><br>
-  <img src="docs/images/settings-vscode.png" width="520" alt="The ⚙ pane in VS Code: the Dev mode preset ticked, the items to add, and the switches for warnings and sound">
+  <img src="docs/images/settings-vscode-091.png" width="520" alt="The ⚙ pane in VS Code: the Dev mode preset ticked, the items to add, and the switches for warnings and sound">
 </p>
 
 <p align="center">
