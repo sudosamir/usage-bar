@@ -4,7 +4,13 @@ A Claude Code mod that puts your usage at a glance above the prompt, in VS Code,
 terminal: one row with your context, 5-hour and 7-day limits (with reset countdowns and a pace forecast), cost estimate,
 git branch, model and more. You pick the items and their order; click any of them for details.
 
-![usage-bar above the prompt box in VS Code](docs/images/bar.png)
+In VS Code:
+
+![usage-bar in VS Code: 5h usage, its reset, pace, context, cost estimate, last turn, prompts and git branch](docs/images/bar.png)
+
+In the desktop app:
+
+![usage-bar above the prompt box in the desktop app, with the ⚙ at its right end](docs/images/desktop.png)
 
 ## What it shows
 
