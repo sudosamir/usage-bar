@@ -81,6 +81,8 @@ Press **⚙** at the end of the bar to add, remove or reorder items, or pick a r
 
 **Warnings** are on by default: a short message tells you when a limit or the context reaches 80%. Turn them off in **⚙**.
 
+**Sound** is off by default: turn it on in **⚙** for a soft chime with a warning and when a limit resets. Windows and Mac only.
+
 Colors, number style and reset messages are in the settings:
 
 - **Desktop app:** Plugins → Usage bar → Settings

@@ -33,6 +33,8 @@ const repo = atom({ plugin: 'usage-bar', key: 'repo' } as const, { known: false,
 const tick = atom({ plugin: 'usage-bar', key: 'tick' } as const, 0)
 /** The warnings before a limit, on until turned off: a switch in the ⚙ pane, as VS Code has no place for a plugin's settings. */
 const warnings = atom({ plugin: 'usage-bar', key: 'warnings' } as const, true)
+/** The chime with those warnings and with a limit's reset, off until turned on: the switch below that one. */
+const sound = atom({ plugin: 'usage-bar', key: 'sound' } as const, false)
 const running = atom({ plugin: 'usage-bar', key: 'running' } as const, { model: '', effort: '', title: '' } as Running)
 
 /** The items the bar can show, in their first order, and their names in the ⚙ pane. */
@@ -815,6 +817,51 @@ const refreshRepo = async ($: EngineInterface, folder: string): Promise<void> =>
   await update($, repo, () => next)
 }
 
+/** Windows' own PowerShell as WSL sees it: a session's PATH may be without the Windows folders. */
+const WSL_POWERSHELL = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
+
+/**
+ * Plays one of the mod's sounds; rejects with the reason it can't. `$.audio.play` has no player on Windows and WSL (it
+ * resolves, silent), so there Windows plays the file. On Linux it is silent as well, unless an app takes the clip.
+ */
+const playSound = async ($: EngineInterface, name: 'warning' | 'reset'): Promise<void> => {
+  const asset = `sounds/${name}.wav`
+  const { platform } = await $.session.info()
+  if (platform !== 'wsl' && platform !== 'windows') return $.audio.play({ asset })
+  let file = `${$.plugin.root}/${asset}`
+  if (platform === 'wsl') {
+    const path = await $.process.run(['wslpath', '-w', file])
+    if (path.exitCode !== 0) throw new Error(path.stderr.trim() || 'wslpath failed')
+    file = path.stdout.trim()
+  }
+  const play = `$ErrorActionPreference = 'Stop'; (New-Object Media.SoundPlayer '${file.replaceAll("'", "''")}').PlaySync()`
+  const program = platform === 'wsl' ? WSL_POWERSHELL : 'powershell.exe'
+  const { exitCode, stderr } = await $.process.run([program, '-NoProfile', '-NonInteractive', '-Command', play])
+  if (exitCode !== 0) throw new Error(stderr.trim().slice(0, 200) || `PowerShell ended with ${exitCode}`)
+}
+
+/** Whether the chime is on, as any session last set it. */
+const isSoundOn = async ($: EngineInterface): Promise<boolean> => (await $.store.get('sound').catch(() => undefined)) === true
+
+/** The sound beside a toast, if it is on. Not awaited by a check: it takes a second or two, and the toast says it all. */
+const chime = ($: EngineInterface, name: 'warning' | 'reset'): void => {
+  void (async () => {
+    if (await isSoundOn($)) await playSound($, name)
+  })().catch(() => undefined)
+}
+
+/**
+ * Whether an app shows this session. A background run (`claude -p`) has none: it must not chime, nor use up a warning
+ * nobody sees. A VS Code session has none in its first moment: the next check finds it.
+ */
+const isShown = async ($: EngineInterface): Promise<boolean> => {
+  try {
+    return (await $.session.surfaces()).length > 0
+  } catch {
+    return true // can't be told: better a warning too many
+  }
+}
+
 /** Each limit's reset time as last seen in this load of the module, and whether its toast was shown. */
 const resets = new Map<string, { at: number; isDone: boolean }>()
 
@@ -823,16 +870,21 @@ const resets = new Map<string, { at: number; isDone: boolean }>()
  * seen. A new reset time (the next window) starts watching again.
  */
 const watchResets = async ($: EngineInterface, isOn: boolean): Promise<void> => {
-  if (!isOn) return
+  if (!isOn || !(await isShown($))) return
   const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
+  let isHeard = false
   for (const [kind, name] of [['five_hour', '5-hour'], ['seven_day', '7-day']] as const) {
     const at = resetTime(windowOf(usage.rateLimits, kind))
     const seen = resets.get(kind)
     const isDue = seen !== undefined && !seen.isDone && now >= seen.at
+    const seenAt = seen?.at ?? 0
     if (isDue) await $.ui.toast(`Your ${name} limit has reset. Full budget again.`)
     if (Number.isFinite(at) && (seen === undefined || seen.at !== at)) resets.set(kind, { at, isDone: now >= at })
     else if (isDue && seen !== undefined) seen.isDone = true
+    // Every open session shows the toast; one of them plays the sound.
+    if (isDue && (await isSoundOn($)) && (await claimWindow($, `chime-${kind}`, seenAt))) isHeard = true
   }
+  if (isHeard) chime($, 'reset')
 }
 
 /** How long a warning stays (every app draws the plugin's name beside a toast, so its text doesn't repeat it): longer than a toast's usual 4 seconds, as it is read once. */
@@ -843,7 +895,7 @@ const SAME_WINDOW = 60 * 60_000
 const REFILLED = 10
 /** What this load of the module has warned of: each limit's window, by its reset time, and the session whose context is full. */
 const warned = { windows: new Map<string, number>(), context: '' }
-/** Presses of the ⚙ pane's switch: a check that began reading the store before one doesn't undo it. */
+/** Presses of the ⚙ pane's two switches: a check that began reading the store before one doesn't undo it. */
 const presses = { count: 0 }
 
 /**
@@ -866,13 +918,16 @@ const claimWindow = async ($: EngineInterface, kind: string, at: number): Promis
  * checks at once show one toast.
  */
 const watchLimits = async ($: EngineInterface, s: Settings): Promise<void> => {
-  // The store has the switch as any session last set it; nothing there is on.
+  // The store has the switches as any session last set them; nothing there is warnings on, sound off.
   const before = presses.count
   const isOn = (await $.store.get('warnings').catch(() => undefined)) !== false
+  const isLoud = await isSoundOn($)
   if (presses.count !== before) return // pressed meanwhile: what was read is old
   if ((await read($, warnings)) !== isOn) await update($, warnings, () => isOn)
-  if (!isOn) return
+  if ((await read($, sound)) !== isLoud) await update($, sound, () => isLoud)
+  if (!isOn || !(await isShown($))) return
   const [usage, now, session] = await Promise.all([$.session.usage(), $.clock.now(), $.session.id()])
+  let isWarned = false
   for (const [kind, name] of [['five_hour', '5-hour'], ['seven_day', '7-day']] as const) {
     const limit = windowOf(usage.rateLimits, kind)
     const at = resetTime(limit)
@@ -886,12 +941,15 @@ const watchLimits = async ($: EngineInterface, s: Settings): Promise<void> => {
     const next = pace?.word === 'limit in' ? `At this rate you reach the limit in ${pace.value}.` : `It resets in ${untilReset(limit, now)}.`
     const text = percent >= 100 ? `You reached your ${name} limit.` : `Your ${name} usage is at ${percent}%.`
     await $.ui.toast(`${text} ${next}`, { timeoutMs: WARNING_MS })
+    isWarned = true
   }
   const context = usage.context.percent ?? 0
   if (context >= s.alertAt && warned.context !== session) {
     warned.context = session
     await $.ui.toast(`The context is at ${context}%. Finish this task or start a new chat soon.`, { timeoutMs: WARNING_MS })
+    isWarned = true
   } else if (context < s.alertAt - REFILLED && warned.context === session) warned.context = ''
+  if (isWarned) chime($, 'warning') // one for all of them
 }
 
 /** What a drawing site gives the items: the cells across, and whether their labels take clicks. */
@@ -1434,6 +1492,16 @@ export const register: Register = (on, options) => {
     const last = await read($, undo)
     const isConfirming = await read($, confirm)
     const isWarning = await read($, warnings)
+    const isLoud = await read($, sound)
+    /** The warning's sound, to try it; says why when there is none to hear. */
+    const trySound = async (): Promise<void> => {
+      const { platform } = await $.session.info()
+      const problem = await playSound($, 'warning').then(
+        () => (platform === 'linux' ? 'Claude Code has no sound on Linux.' : ''),
+        (reason: unknown) => `The sound could not play: ${reason instanceof Error ? reason.message : String(reason)}`,
+      )
+      if (problem !== '') await $.ui.toast(problem, { timeoutMs: WARNING_MS })
+    }
     const picked = await read($, selected)
     const at = shown.indexOf(picked as ItemId)
     const pick = (id: ItemId) => update($, selected, now => (now === id ? '' : id))
@@ -1695,6 +1763,24 @@ export const register: Register = (on, options) => {
                 await watchLimits($, settings)
               }}
             />
+          </Box>
+        </Box>
+        <Box key="sound-section" flexDirection="column">
+          <Text bold>Sound</Text>
+          <Box flexDirection="row" columnGap={2} rowGap={1} alignItems="center" flexWrap="wrap" marginTop={1}>
+            <Text dimColor>{isLoud ? 'On: a' : 'Off: no'} chime with a warning or a limit’s reset</Text>
+            <Button
+              key="sound"
+              label={isLoud ? 'Turn off' : 'Turn on'}
+              onPress={async () => {
+                presses.count++
+                await $.store.set('sound', !isLoud)
+                presses.count++
+                await update($, sound, () => !isLoud)
+                if (!isLoud) await trySound() // what was just turned on
+              }}
+            />
+            <Button key="sound-play" label="Play it" onPress={trySound} />
           </Box>
         </Box>
         <Text dimColor>

@@ -95,6 +95,8 @@ declare module 'claude-code' {
       running: Running
       /** The ⚙ pane's switch for the warnings before a limit, as `$.store` holds it for every session. */
       warnings: boolean
+      /** The switch for the chime with a warning or a reset, held the same way. */
+      sound: boolean
     }
   }
 }
