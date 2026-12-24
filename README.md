@@ -7,10 +7,6 @@ See your Claude Code limits, context and cost at a glance, right above the promp
 **Works everywhere:** Claude desktop app, VS Code and terminal.
 
 <p align="center">
-  <img src="docs/images/overview.png" alt="Claude Code in VS Code with usage-bar above the prompt and its ⚙ pane open beside the chat, the chat blurred">
-</p>
-
-<p align="center">
   <b>VS Code</b><br><br>
   <img src="docs/images/bar.png" alt="usage-bar above the prompt box in VS Code: 5h usage, its reset, time to the limit, context, cost estimate, last turn and prompts">
 </p>
@@ -37,6 +33,10 @@ In the terminal the bar is off at first: type `/config` and turn on **Show in th
 
 **Desktop app:** in the **Code** tab, open **Plugins → Add ▾ → Add marketplace**, enter `sudosamir/usage-bar` and press
 **Sync**. Then open **Usage bar**, press **Add**, and start a new session.
+
+<p align="center">
+  <img src="docs/images/overview.png" alt="Claude Code in VS Code with usage-bar above the prompt and its ⚙ pane open beside the chat, the chat blurred">
+</p>
 
 ## What it shows
 
