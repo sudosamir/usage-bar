@@ -143,7 +143,7 @@ test('each group’s “Add” buttons wrap inside their own column, never back 
   const { ui } = await startShowing([$, on], [])
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const row = await pane.find({ type: 'Box', key: 'group-Session' })
-  expect(row?.props.flexWrap).toBeUndefined()
+  expect(row?.props.flexWrap).toBe('nowrap') // said, not left out: VS Code wraps a row by default
   const adds = await pane.find({ type: 'Box', key: 'adds-Session' })
   expect({ wrap: adds?.props.flexWrap, shrink: adds?.props.flexShrink }).toEqual({ wrap: 'wrap', shrink: 1 })
   expect(adds?.text).toMatch(/^\+ Session time.*\+ Claude’s working time.*\+ Session name$/s)
@@ -162,5 +162,17 @@ test('the settings line names where the settings are in each app', async ($, on)
     expect(await words(pane)).toMatch(where)
     await pane.unmount()
   }
+  await ui.unmount()
+})
+
+test('VS Code wraps a row by default: rows that end in ✕, and a group beside its name, say they don’t', async ($, on) => {
+  const { ui } = await startShowing([$, on], [])
+  await ui.press({ key: 'item-five' })
+  expect((await ui.find({ type: 'Box', key: 'details' }))?.props.flexWrap).toBe('nowrap')
+  const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  for (const key of ['line-five', 'line-branch', 'group-Limits', 'group-Session', 'group-Other']) {
+    expect([key, (await pane.find({ type: 'Box', key }))?.props.flexWrap]).toEqual([key, 'nowrap'])
+  }
+  await pane.unmount()
   await ui.unmount()
 })

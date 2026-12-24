@@ -1274,7 +1274,7 @@ export const register: Register = (on, options) => {
       said === undefined
         ? []
         : [
-            <Box key="details" flexDirection="row" columnGap={1} borderStyle="round" borderDimColor paddingX={1}>
+            <Box key="details" flexDirection="row" flexWrap="nowrap" columnGap={1} borderStyle="round" borderDimColor paddingX={1}>
               <Box flexDirection="column" flexGrow={1}>
                 {said.map(line => (
                   <Text>{line}</Text>
@@ -1425,7 +1425,7 @@ export const register: Register = (on, options) => {
       )
       return (
         <Box key={`on-${id}`} flexDirection="column">
-          <Box key={`line-${id}`} flexDirection="row" alignItems="center">
+          <Box key={`line-${id}`} flexDirection="row" flexWrap="nowrap" alignItems="center">
             {accent(isPicked)}
             {main}
             <Box flexGrow={1} />
@@ -1544,12 +1544,13 @@ export const register: Register = (on, options) => {
           <Text bold>Add to the bar</Text>
           <Box flexDirection="column" rowGap={isTerminal ? 0 : 1} marginTop={1}>
             {shown.length === ITEMS.length ? [<Text dimColor>Everything is on the bar.</Text>] : []}
+            {/* VS Code wraps a row unless told not to: the buttons wrap inside their own column, not under the name. */}
             {GROUPS.flatMap(([title, ids]) => {
               const off = ids.filter(id => !shown.includes(id))
               return off.length === 0
                 ? []
                 : [
-                    <Box key={`group-${title}`} flexDirection={isNarrow ? 'column' : 'row'} columnGap={2}>
+                    <Box key={`group-${title}`} flexDirection={isNarrow ? 'column' : 'row'} flexWrap="nowrap" columnGap={2}>
                       <Box width={isNarrow ? undefined : 8} flexShrink={0}>
                         <Text dimColor>{title}</Text>
                       </Box>
