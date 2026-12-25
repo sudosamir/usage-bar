@@ -2,7 +2,7 @@
 
 **Wanna make your Claude experience better?**
 
-See your Claude Code limits, context and cost at a glance, right above the prompt.
+**Know your limits before you hit them.** Usage, context, cost and much more, live, right above the prompt.
 
 **Works everywhere:** Claude desktop app, VS Code and terminal.
 
