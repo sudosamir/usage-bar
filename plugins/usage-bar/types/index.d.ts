@@ -24,7 +24,27 @@ export type Tally = {
   tools: Record<string, number>
 }
 
-/** The git state of the session's folder, as `$.vcs` tells it. */
+/** What `git status` counts in a repository, as Starship does: a file staged and changed again is in both. */
+export type GitState = {
+  conflicts: number
+  deleted: number
+  renamed: number
+  /** Changed in the folder and not staged. */
+  changed: number
+  staged: number
+  /** New files git doesn't follow yet. */
+  untracked: number
+  /** No branch is checked out, but a commit. */
+  isDetached: boolean
+  /** The branch it is compared with (`origin/main`); '' for none. */
+  upstream: string
+  /** Commits to push and to pull, the latter as of the last `git fetch`; null where git can't compare. */
+  ahead: number | null
+  behind: number | null
+  stashes: number
+}
+
+/** The git state of the session's folder: as `$.vcs` tells it, and what `git status` adds. */
 export type Repo = {
   /** False until asked once. */
   known: boolean
@@ -33,6 +53,8 @@ export type Repo = {
   label: string
   /** Changes not committed, untracked files included. */
   dirty: boolean
+  /** What `git status` says; null where it isn't asked (another system, a folder not trusted) or fails: then `dirty` is all there is. */
+  git: GitState | null
 }
 
 /** The ⚙ pane's last change, for its Undo: the layouts before and after it, and what it did. */
@@ -89,8 +111,11 @@ declare module 'claude-code' {
       tick: number
       /** The ⚙ pane's choice, loaded from `$.store` at session start. */
       layout: Layout
-      /** The folder's branch and changes, asked at start, after each turn and once a minute while shown. */
-      repo: Repo
+      /**
+       * The folder's branch and changes, asked at start, after each turn and once a minute while shown. Under a shape tag
+       * since v0.11.0: before, it had no `git`.
+       */
+      repo: Shaped<Repo>
       /** The item selected in the ⚙ pane's "On the bar" list, which its toolbar moves or removes; '' for none. */
       selected: string
       /** The bar item whose details show above the bar ('' for none). */

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ALL_ITEMS, BAND, startShowing } from './kit'
+import { ALL_ITEMS, BAND, gitIs, headOf, startShowing } from './kit'
 
 // Whether a row really fits: each drawn row is measured here with VS Code's own font on Windows (Segoe UI), in the
 // width of `0`, as `bodyColumns` counts. Checked against two screen recordings of 2026-12-25, where the ⚙ and
@@ -11,6 +11,8 @@ const FONT: readonly (readonly [number, string])[] = [
   [0.45, '.,:'], [0.5, 'ijl '], [0.55, 'I'], [0.65, 'ft'], [0.7, 'r'], [0.75, 'J/'], [0.8, 's*'], [0.85, 'cz'], [0.9, 'L↑↓'], [0.95, 'akvxyEF'], [1, 'eST17'],
   [1.05, 'Y02345689$'], [1.1, 'bdghnopquBPZ'], [1.15, 'CKRX'], [1.2, 'V│'], [1.25, 'A'], [1.3, 'GU+−'], [1.35, 'DH'], [1.4, 'wNOQ'], [1.55, '%'], [1.6, '↻⚙'],
   [1.65, 'm'], [1.7, 'M'], [1.8, 'W'], [1.85, '—'],
+  // The git symbols, measured in Edge on Windows (Segoe UI and the font it falls back to).
+  [0.56, '!'], [0.83, '?'], [1, '»⇡⇣'], [1.3, '=⇕'], [1.55, '✘'],
 ]
 const PIXELS = 7 // of one cell: `0` at 13 px
 const BESIDE = 0.55 // what VS Code adds after a clickable word, and before one that follows a figure
@@ -63,6 +65,29 @@ for (const [name, items] of [['the default bar', DEFAULT], ['the Dev mode preset
     expect(tooWide).toEqual([])
     // Not too careful either: details would go, and rows split, before they have to.
     if (items !== ALL_ITEMS) expect(spare).toBeLessThan(5)
+    await ui.unmount()
+  })
+}
+
+// Every symbol git has, one after the other: more than any real repository shows.
+const EVERY_SYMBOL =
+  headOf('+1 -1') + ['u UU', '1 .D', '2 R.', '1 .M', '1 M.'].map(start => `${start} N... 100644 100644 100644 e8823e17 e8823e17 a.ts\n`).join('') + '? new.ts\n'
+for (const [name, status, most] of [['a few git symbols', headOf('+1 -0') + '1 .M N... 1 1 1 e e a.ts\n? b.ts\n', 5], ['every git symbol', EVERY_SYMBOL, 5.5]] as const) {
+  test(`the default bar with ${name}: every row fits in VS Code, at every width of the panel`, { timeoutMs: 30_000 }, async ($, on) => {
+    const { ui } = await startShowing([$, on], DEFAULT, undefined, () => void gitIs(on, status))
+    const tooWide: string[] = []
+    let spare = Infinity
+    for (let bodyColumns = 170; bodyColumns >= 40; bodyColumns--) {
+      await ui.redraw({ ...BAND.props, bodyColumns })
+      const rows = rowsOf((await ui.drawn()) as Node)
+      rows.forEach((row, i) => {
+        const width = widthOf(row)
+        if (rows.length === 1) spare = Math.min(spare, bodyColumns - width)
+        if (width > bodyColumns) tooWide.push(`${bodyColumns}: row ${i + 1} takes ${width.toFixed(1)}`)
+      })
+    }
+    expect(tooWide).toEqual([])
+    expect(spare).toBeLessThan(most)
     await ui.unmount()
   })
 }

@@ -114,6 +114,28 @@ export const filesAre = (on: On, files: Record<string, string>) => {
   return reads
 }
 
+/**
+ * Stands for a git repository on `branch` (null: a detached head) with `$.vcs`'s answers, and for `git status` printing
+ * `status` (undefined: git can't be run). Returns the commands run, each with its folder; the parts can be changed later.
+ */
+export const gitIs = (on: On, status: string | undefined, branch: string | null = 'main', changes: readonly object[] = []) => {
+  const git = { status, changes, exitCode: 0, ran: [] as { argv: readonly string[]; cwd: string | undefined }[] }
+  on('vcs.detect', () => ({
+    vcs: 'git', root: '/work', mainRoot: null, revision: 'abc1234def567', branch, defaultBranch: 'main', remote: null,
+  }))
+  on('vcs.status', () => ({ changes: git.changes, unpublished: 0 }) as never)
+  on('process.run', (_, e) => {
+    git.ran.push({ argv: e.argv, cwd: e.init?.cwd })
+    if (git.status === undefined) throw new Error('git: command not found')
+    return { value: { exitCode: git.exitCode, stdout: git.status, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  return git
+}
+
+/** What `git status --porcelain=v2 --branch` prints first, on a branch that follows origin's: `ab` as `+0 -0`. */
+export const headOf = (ab = '+0 -0', branch = 'main') =>
+  `# branch.oid 9b22e8d04ac3d6022daad6228885416f8eda0df8\n# branch.head ${branch}\n# branch.upstream origin/${branch}\n# branch.ab ${ab}\n`
+
 const stamp = (at: number | undefined) => (at === undefined ? {} : { timestamp: new Date(at).toISOString() })
 
 /** One transcript row of an assistant message, as Claude Code writes it (one row per content block). */

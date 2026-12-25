@@ -53,7 +53,7 @@ In the terminal the bar is off at first: type `/config` and turn on **Show in th
 | **est. $4.20** | Estimated cost at API prices. Not a bill: on a subscription you pay your plan |
 | **last 1m 12s** | How long Claude's last turn took |
 | **12 prompts** | Prompts you sent in this session |
-| **git main\*** | Your git branch. `*` means uncommitted changes |
+| **git main !?⇡** | Your git branch, then `!` changed, `?` new, `+` staged, `✘` deleted or `»` renamed files, `=` conflicts, `⇡` commits to push and `⇣` to pull (`⇕` both). Just the branch: none of these |
 
 Green is fine, yellow starts at 60%, red at 80%. The context turns red shortly before Claude Code compacts the chat,
 which can be well before 80%. **Click any item** to see its details.

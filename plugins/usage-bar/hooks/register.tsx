@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register, SessionRateLimit, SessionUsage } from 'claude-code'
 
-import type { ItemId, Layout, Past, Preset, Repo, Running, Tally, Undo } from '../types'
+import type { GitState, ItemId, Layout, Past, Preset, Repo, Running, Tally, Undo } from '../types'
 
 // A row in the band above the prompt with the person's Claude usage: context, tokens, the 5h/7d limits and the items
 // they add in the ⚙ pane. Drawn in VS Code, the desktop app and mobile; in the terminal only when the person turns that
@@ -33,7 +33,8 @@ const naming = atom({ plugin: 'usage-bar', key: 'naming' } as const, false)
 const dropping = atom({ plugin: 'usage-bar', key: 'dropping' } as const, '')
 /** How long the ⚙ pane offers Undo after a change. */
 const UNDO_MS = 10_000
-const repo = atom({ plugin: 'usage-bar', key: 'repo' } as const, { known: false, isRepo: false, label: '', dirty: false })
+const NO_REPO: Repo = { known: false, isRepo: false, label: '', dirty: false, git: null }
+const repo = atom({ plugin: 'usage-bar', key: 'repo' } as const, NO_REPO, { shape: 'repo-2' })
 const tick = atom({ plugin: 'usage-bar', key: 'tick' } as const, 0)
 /** The warnings before a limit, on until turned off: a switch in the ⚙ pane, as VS Code has no place for a plugin's settings. */
 const warnings = atom({ plugin: 'usage-bar', key: 'warnings' } as const, true)
@@ -98,7 +99,7 @@ const describe = (id: ItemId, s: Settings): string => {
     case 'edits':
       return 'Lines Claude’s edits added (+, green) and removed (−, red) this session, and how many files they touched. Its shell commands count too, where Claude Code reports what they changed.'
     case 'branch':
-      return 'The git branch of this session’s folder. A yellow * means uncommitted changes. Checked after each turn and once a minute.'
+      return 'The git branch of this session’s folder, then its state: ! changed, ? new, + staged, » renamed, ✘ deleted, = in conflict, ⇡ commits to push, ⇣ to pull, ⇕ both. Click it on the bar for the numbers. Checked after each turn and once a minute.'
     case 'clock':
       return 'The current local time.'
     case 'last':
@@ -391,7 +392,7 @@ type Figures = {
   worked: string
   prompts: number
   edits: { added: string; removed: string; files: string }
-  branch: { label: string; dirty: boolean }
+  branch: Branch
   clock: string
   last: string
   cost: string
@@ -406,12 +407,12 @@ type Figures = {
 /** Letters by width in an app's font, in cells (`bodyColumns` counts in the width of `0`); any other takes 1.1. */
 const LETTERS: readonly (readonly [number, string])[] = [
   [0.5, ' .,:ijlI'],
-  [0.7, 'ftrJ/'],
-  [0.85, 'csz*-'],
-  [1, 'aekvxyEFLST↑↓'],
-  [1.3, '+−ACDGHKRUVX'],
+  [0.7, 'ftrJ/!'],
+  [0.85, 'csz*-?'],
+  [1, 'aekvxyEFLST↑↓»⇡⇣'],
+  [1.3, '+−=⇕ACDGHKRUVX'],
   [1.4, 'NOQw'],
-  [1.7, '%mMW↻'],
+  [1.7, '%mMW↻✘'],
   [1.9, '—…'],
 ]
 const letterCells = (text: string): number =>
@@ -454,7 +455,7 @@ const partCells = (f: Figures, d: Detail, room: Room): Record<ItemId, number> =>
     worked: size('worked', f.worked),
     prompts: wordLast(String(f.prompts), promptsWord(f.prompts)),
     edits: wordLast(f.edits.added, f.edits.removed, f.edits.files),
-    branch: size(room.icon, f.branch.label + (f.branch.dirty ? '*' : '')),
+    branch: size(room.icon, f.branch.label + (f.branch.dirty ? '*' : ''), ...(f.branch.marks.length > 0 ? [f.branch.marks.map(([mark]) => mark).join('')] : [])),
     clock: size(f.clock),
     last: size('last', f.last),
     cost: size('est.', f.cost),
@@ -692,9 +693,91 @@ const changesOf = (record: unknown, counted: Set<string>): Change[] => {
 /** The shared changes counted live, in this load of the module. */
 const countedLive = new Set<string>()
 
-/** The branch as drawn: its name (or a short revision), `no repo`, or a dash before git was asked. */
-const branchOf = (r: Repo): { label: string; dirty: boolean } =>
-  !r.known ? { label: '—', dirty: false } : r.isRepo ? { label: r.label, dirty: r.dirty } : { label: 'no repo', dirty: false }
+/** What `git status` is asked: one line a file, the branch and its upstream, the stashes. It takes no lock, so it is in no one's way. */
+const GIT_STATUS = ['git', '--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--show-stash']
+
+/** Reads that. A changed file's line has two letters, its change in the index and then in the folder: `1 .M …`, `2 R. …`. */
+const gitStateOf = (printed: string): GitState => {
+  const lines = printed.split('\n')
+  const header = (name: string): string => lines.find(line => line.startsWith(`# ${name} `))?.slice(name.length + 3) ?? ''
+  const changes = lines.map(line => /^[12] (..) /.exec(line)?.[1] ?? '')
+  const having = (letters: RegExp): number => changes.filter(change => letters.test(change)).length
+  const compared = /^\+(\d+) -(\d+)$/.exec(header('branch.ab'))
+  return {
+    conflicts: lines.filter(line => line.startsWith('u ')).length,
+    deleted: having(/D/),
+    renamed: having(/R/),
+    changed: having(/^.[MATC]/),
+    staged: having(/^[MATC]/),
+    untracked: lines.filter(line => line.startsWith('? ')).length,
+    isDetached: header('branch.head') === '(detached)',
+    upstream: clean(header('branch.upstream')),
+    ahead: compared === null ? null : Number(compared[1]),
+    behind: compared === null ? null : Number(compared[2]),
+    stashes: Number(header('stash')) || 0,
+  }
+}
+
+/** The symbols after the branch, in Starship's order, each with its color. */
+const marksOf = (g: GitState): (readonly [string, string])[] => {
+  const [ahead, behind] = [(g.ahead ?? 0) > 0, (g.behind ?? 0) > 0]
+  const all: readonly (readonly [string, string, boolean])[] = [
+    ['=', 'red', g.conflicts > 0],
+    ['✘', 'red', g.deleted > 0],
+    ['»', 'yellow', g.renamed > 0],
+    ['!', 'yellow', g.changed > 0],
+    ['+', 'green', g.staged > 0],
+    ['?', 'yellow', g.untracked > 0],
+    [ahead && behind ? '⇕' : ahead ? '⇡' : '⇣', 'cyan', ahead || behind],
+  ]
+  return all.filter(([, , isOn]) => isOn).map(([mark, color]) => [mark, color] as const)
+}
+
+/** The branch as drawn. `dirty` is the `*` in place of the symbols, where `git status` wasn't asked or failed. */
+type Branch = { readonly label: string; readonly dirty: boolean; readonly marks: readonly (readonly [string, string])[] }
+
+/** Its name (or a short revision) and symbols, `no repo`, or a dash before git was asked. */
+const branchOf = (r: Repo): Branch =>
+  !r.known || !r.isRepo
+    ? { label: r.known ? 'no repo' : '—', dirty: false, marks: [] }
+    : { label: r.label, dirty: r.git === null && r.dirty, marks: r.git === null ? [] : marksOf(r.git) }
+
+/** What a click on the branch says: the symbols in words, with their numbers. */
+const branchWords = (r: Repo): string[] => {
+  if (!r.isRepo) return ['This folder is not in a git repository.']
+  const name = textOf(r.label)
+  const g = r.git
+  if (g === null) return [`Branch ${name}${r.dirty ? ', with uncommitted changes' : ', nothing uncommitted'}.`]
+  const some = (n: number, one: string, more = `${one}s`): string[] => (n === 0 ? [] : [`${n} ${n === 1 ? one : more}`])
+  const files = [
+    ...some(g.conflicts, 'file in conflict', 'files in conflict'),
+    ...some(g.deleted, 'deleted file'),
+    ...some(g.renamed, 'renamed file'),
+    ...some(g.changed, 'changed file'),
+    ...some(g.staged, 'staged file'),
+    ...some(g.untracked, 'new file'),
+  ]
+  const isCompared = g.ahead !== null && g.behind !== null
+  const toPull = some(g.behind ?? 0, 'commit to pull', 'commits to pull')
+  const commits = [...some(g.ahead ?? 0, 'commit to push', 'commits to push'), ...toPull]
+  const last = [
+    ...(!isCompared
+      ? []
+      : commits.length === 0
+        ? ['Nothing to push, and nothing to pull as of the last git fetch.']
+        : [`${commits.join(', ')}${toPull.length > 0 ? ', as of the last git fetch' : ''}.`]),
+    ...some(g.stashes, 'stash', 'stashes').map(text => `${text}.`),
+  ]
+  return [
+    g.isDetached
+      ? `Not on a branch, at commit ${name}.`
+      : isCompared
+        ? `Branch ${name}, compared with ${textOf(g.upstream)}.`
+        : `Branch ${name}. ${g.upstream === '' ? 'It has no upstream branch' : `Its upstream ${textOf(g.upstream)} is not in this repository`}, so git can’t tell what is left to push.`,
+    files.length === 0 ? 'Nothing uncommitted.' : `Not committed: ${files.join(', ')}.`,
+    ...(last.length === 0 ? [] : [last.join(' ')]),
+  ]
+}
 
 /** The tool counts with one more call of `name`, whatever it is called (`constructor` is no count of its own). */
 const withCall = (tools: Tally['tools'], name: string): Tally['tools'] => ({ ...tools, [name]: (Object.hasOwn(tools, name) ? (tools[name] ?? 0) : 0) + 1 })
@@ -1084,7 +1167,7 @@ const followCompaction = async ($: EngineInterface, isFresh = false): Promise<nu
 const gitCheck = { since: 0, isWanted: false, turn: 0 }
 const GIT_PATIENCE = 2 * 60_000
 
-/** Asks git about the session's folder, while the branch is shown: the branch, and whether anything is uncommitted. */
+/** Asks git about the session's folder, while the branch is shown: the branch, and what isn't committed or pushed. */
 const refreshRepo = async ($: EngineInterface, startFolder: string): Promise<void> => {
   if (!(await read($, layout)).some(item => item.id === 'branch' && item.on)) return
   const now = await $.clock.now()
@@ -1104,7 +1187,7 @@ const refreshRepo = async ($: EngineInterface, startFolder: string): Promise<voi
 }
 
 const lookAtRepo = async ($: EngineInterface, startFolder: string): Promise<Repo | undefined> => {
-  let next: Repo = { known: true, isRepo: false, label: '', dirty: false }
+  let next: Repo = { ...NO_REPO, known: true }
   try {
     // Where the session is now: /cd and a worktree move it.
     const folder = await $.session.root().catch(() => startFolder)
@@ -1112,11 +1195,16 @@ const lookAtRepo = async ($: EngineInterface, startFolder: string): Promise<Repo
     const copy = await $.vcs.detect({ path: folder })
     if (copy !== null) {
       const status = await $.vcs.status({ path: copy.root }).catch(() => undefined)
+      // `$.vcs.status` doesn't tell what is staged, to pull or stashed. It answers for a trusted folder only, so git itself is
+      // run (a repository's own settings can name programs) once it did.
+      const isGit = copy.vcs === 'git' && status?.changes !== undefined
+      const ran = isGit ? await $.process.run(GIT_STATUS, { cwd: copy.root }).catch(() => undefined) : undefined
       next = {
         known: true,
         isRepo: true,
         label: clean(copy.branch ?? (copy.revision ?? '').slice(0, 7)),
         dirty: status?.changes !== undefined && status.changes.length > 0,
+        git: ran?.exitCode === 0 ? gitStateOf(ran.stdout) : null,
       }
     }
   } catch {
@@ -1560,9 +1648,8 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
           ...(names.length === 0 ? [] : [`Latest: ${names.join(', ')}.`]),
         ]
       }
-      case 'branch': {
-        return [!here.isRepo ? 'This folder is not in a git repository.' : `Branch ${textOf(here.label)}${here.dirty ? ', with uncommitted changes' : ', nothing uncommitted'}.`]
-      }
+      case 'branch':
+        return branchWords(here)
       case 'clock':
         return [new Date(now).toDateString()]
       case 'last':
@@ -1660,6 +1747,7 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
         <Text bold>{figures.branch.label}</Text>
       ),
       ...(figures.branch.dirty ? [<Text bold color="yellow">*</Text>] : []),
+      ...(figures.branch.marks.length > 0 ? [sp, ...figures.branch.marks.map(([mark, color]) => <Text bold color={color}>{mark}</Text>)] : []),
     ],
     clock: () => [tap('clock', figures.clock)],
     last: () => [tap('last', 'last'), sp, used.lastTurnMs === null ? dash : <Text bold tabular>{figures.last}</Text>],
