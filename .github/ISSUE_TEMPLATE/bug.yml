@@ -1,0 +1,49 @@
+name: Bug report
+description: Something looks wrong or doesn't work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What went wrong?
+      description: What did you see, and what did you expect instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: app
+    attributes:
+      label: Where do you use it?
+      options:
+        - VS Code
+        - Claude desktop app
+        - Terminal
+        - Somewhere else
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Your system
+      options:
+        - Windows
+        - Windows with WSL
+        - Mac
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: usage-bar version
+      description: Press ⚙ on the bar. The version is at the bottom of the pane.
+      placeholder: 0.9.4
+  - type: input
+    id: claude
+    attributes:
+      label: Claude Code version
+      description: Run `claude --version` in a terminal, if you can.
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: Screenshot
+      description: Paste a picture of the bar here. This page is public, so cut out your chat and anything private first.

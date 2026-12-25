@@ -3,7 +3,7 @@
   "owner": {
     "name": "sudosamir.com"
   },
-  "description": "usage-bar: your Claude usage at a glance, in a row above the prompt of the VS Code Claude panel",
+  "description": "usage-bar: your Claude limits, context, cost and more, live above the prompt in VS Code, the desktop app and the terminal",
   "plugins": [
     {
       "name": "usage-bar",

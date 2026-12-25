@@ -105,4 +105,4 @@ claude plugin validate plugins/usage-bar
 claude plugin test plugins/usage-bar
 ```
 
-Found a bug or have an idea? [Open an issue](https://github.com/sudosamir/usage-bar/issues). MIT license.
+Found a bug or have an idea? [Tell me here](https://github.com/sudosamir/usage-bar/issues/new/choose). MIT license.

@@ -1,0 +1,11 @@
+name: Idea
+description: Something you would like the bar to show or do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: If you can, say when it would have helped you.
+    validations:
+      required: true
