@@ -380,60 +380,90 @@ type Figures = {
   title: string
 }
 
+/** Letters by width in an app's font, in cells (`bodyColumns` counts in the width of `0`); any other takes 1.1. */
+const LETTERS: readonly (readonly [number, string])[] = [
+  [0.5, ' .,:ijlI'],
+  [0.7, 'ftrJ/'],
+  [0.85, 'csz*-'],
+  [1, 'aekvxyEFLST↑↓'],
+  [1.3, '+−ACDGHKRUVX'],
+  [1.4, 'NOQw'],
+  [1.7, '%mMW↻'],
+  [1.9, '—…'],
+]
+const letterCells = (text: string): number =>
+  graphemes(text).reduce((sum, char) => sum + (WIDE.test(char) ? 2 : LETTERS.find(([, chars]) => chars.includes(char))?.[0] ?? 1.1), 0)
+
 /**
- * Cells the pictures take. A character counts as one cell (the width of `0`, which `bodyColumns` counts in), a wide one as two. The
- * pie and gauge images are 15 and 46 CSS pixels, about 2 and 7 cells; in the terminal they are 1 and 5 glyphs.
+ * What a row's parts take in an app, in cells. The pie and gauge images are 15 and 46 CSS pixels, about 2 and 7 cells;
+ * in the terminal they are 1 and 5 glyphs. The branch's mark is an image in the desktop app only.
  */
-type Room = { readonly pie: number; readonly gauge: number; readonly icon: number }
-const IMAGES: Room = { pie: 2, gauge: 7, icon: 2 }
-const GLYPHS: Room = { pie: 1, gauge: 5, icon: 3 }
+type Room = {
+  readonly pie: number
+  readonly gauge: number
+  readonly icon: number | 'git'
+  readonly text: (text: string) => number
+  /** Beside a word that is a button: VS Code adds some after it, and before it when a figure comes first. */
+  readonly beside: number
+  /** Between two items: a separator with a space each side. */
+  readonly between: number
+  /** The ⚙ at the first row's end, with its gap. */
+  readonly gear: number
+}
+const GLYPHS: Room = { pie: 1, gauge: 5, icon: 'git', text: cellsOf, beside: 0, between: 3, gear: 3 }
+const CARDS: Room = { pie: 2.2, gauge: 6.6, icon: 2, text: letterCells, beside: 0, between: 3.2, gear: 4 }
+const LABELS: Room = { ...CARDS, icon: 'git', beside: 0.55, gear: 4.5 }
 
-/** Cells each part of the row takes. */
-const partCells = (f: Figures, d: Detail, room: Room): Record<ItemId, number> => ({
-  ctx: room.pie + 1 + (d.ctxWord ? 4 : 0) + f.ctx.length,
-  tokens: 5 + (d.exact ? withCommas(f.input) : compact(f.input)).length + (d.exact ? withCommas(f.output) : compact(f.output)).length,
-  five: 3 + (f.hasGauge && d.gauge ? room.gauge + 1 : 0) + f.five.length,
-  fiveReset: 2 + (f.reset ?? '—').length,
-  pace: f.pace.word.length + 1 + f.pace.value.length,
-  time: 8 + f.time.length,
-  worked: 7 + f.worked.length,
-  prompts: String(f.prompts).length + 1 + promptsWord(f.prompts).length,
-  edits: f.edits.added.length + 1 + f.edits.removed.length + 1 + f.edits.files.length,
-  branch: room.icon + 1 + cellsOf(f.branch.label) + (f.branch.dirty ? 1 : 0),
-  clock: f.clock.length,
-  last: 5 + f.last.length,
-  cost: 5 + f.cost.length,
-  agents: f.agents === 0 ? 9 : agentsText(f.agents).length,
-  mcp: f.mcp === null ? 5 : f.mcp.total === 0 ? 6 : 4 + `${f.mcp.working}/${f.mcp.total}`.length,
-  tools: String(f.tools).length + 6,
-  model: 6 + cellsOf(f.model),
-  effort: 7 + cellsOf(f.effort),
-  title: 5 + cellsOf(f.title),
-  seven: 3 + f.seven.length,
-  sevenReset: 2 + (f.sevenReset ?? '—').length,
-})
+/** Cells each part of the row takes: its words, figures and pictures (a number: their cells), a space between two. */
+const partCells = (f: Figures, d: Detail, room: Room): Record<ItemId, number> => {
+  const count = d.exact ? withCommas : compact
+  const size = (...parts: readonly (string | number)[]): number =>
+    parts.reduce<number>((sum, part) => sum + (typeof part === 'number' ? part : room.text(part)), parts.length - 1) + room.beside
+  /** An item whose word comes after its figure. */
+  const wordLast = (...parts: readonly string[]): number => size(...parts) + room.beside
+  return {
+    ctx: size(room.pie, ...(d.ctxWord ? ['ctx'] : []), f.ctx) + (d.ctxWord ? room.beside : 0),
+    tokens: size('↑', count(f.input), '↓', count(f.output)),
+    five: size('5h', ...(f.hasGauge && d.gauge ? [room.gauge] : []), f.five),
+    fiveReset: size('↻', f.reset ?? '—'),
+    pace: size(f.pace.word, f.pace.value),
+    time: size('session', f.time),
+    worked: size('worked', f.worked),
+    prompts: wordLast(String(f.prompts), promptsWord(f.prompts)),
+    edits: wordLast(f.edits.added, f.edits.removed, f.edits.files),
+    branch: size(room.icon, f.branch.label + (f.branch.dirty ? '*' : '')),
+    clock: size(f.clock),
+    last: size('last', f.last),
+    cost: size('est.', f.cost),
+    agents: f.agents === 0 ? size('no agents') : wordLast(String(f.agents), f.agents === 1 ? 'agent' : 'agents'),
+    mcp: f.mcp === null ? size('MCP', '—') : f.mcp.total === 0 ? size('no MCP') : size('MCP', `${f.mcp.working}/${f.mcp.total}`),
+    tools: wordLast(String(f.tools), f.tools === 1 ? 'tool' : 'tools'),
+    model: size('model', f.model),
+    effort: size('effort', f.effort),
+    title: size('chat', f.title),
+    seven: size('7d', f.seven),
+    sevenReset: size('↻', f.sevenReset ?? '—'),
+  }
+}
 
-/** Cells a row takes: its parts, and between two a separator with a space each side. */
-const rowCells = (parts: readonly number[]): number =>
-  parts.length === 0 ? 0 : parts.reduce((sum, cells) => sum + cells, 0) + (parts.length - 1) * 3
-
-/** Cells the ⚙ takes at the first row's end, with its gap. */
-const GEAR_CELLS = 3
+/** Cells a row takes: its parts, and what is between two. */
+const rowCells = (parts: readonly number[], room: Room): number =>
+  parts.length === 0 ? 0 : parts.reduce((sum, cells) => sum + cells, 0) + (parts.length - 1) * room.between
 
 /**
  * Packs the items into rows of `columns` cells, each row as full as it goes (the first keeps room for the ⚙): the
  * fewest rows at that detail. An item wider than a row gets one of its own, and wraps inside it.
  */
-const pack = (cells: Readonly<Record<ItemId, number>>, items: readonly ItemId[], columns: number): ItemId[][] => {
+const pack = (cells: Readonly<Record<ItemId, number>>, items: readonly ItemId[], columns: number, room: Room): ItemId[][] => {
   const rows: ItemId[][] = []
   let row: ItemId[] = []
-  let room = columns - GEAR_CELLS
+  let most = columns - room.gear
   for (const item of items) {
-    const width = rowCells([...row, item].map(id => cells[id]))
-    if (row.length > 0 && width > room) {
+    const width = rowCells([...row, item].map(id => cells[id]), room)
+    if (row.length > 0 && width > most) {
       rows.push(row)
       row = []
-      room = columns
+      most = columns
     }
     row.push(item)
   }
@@ -460,13 +490,13 @@ const fit = (
   for (let count = 1; count <= shown.length; count++) {
     for (const d of steps) {
       const cells = partCells(f, d, room)
-      const rows = pack(cells, keptBy(d), columns)
-      const isWhole = rows.every((items, i) => rowCells(items.map(id => cells[id])) + (i === 0 ? GEAR_CELLS : 0) <= columns)
+      const rows = pack(cells, keptBy(d), columns, room)
+      const isWhole = rows.every((items, i) => rowCells(items.map(id => cells[id]), room) + (i === 0 ? room.gear : 0) <= columns)
       if (rows.length <= count && isWhole) return { rows, detail: d }
     }
   }
   const least = steps[steps.length - 1] ?? most
-  return { rows: pack(partCells(f, least, room), keptBy(least), columns), detail: least }
+  return { rows: pack(partCells(f, least, room), keptBy(least), columns, room), detail: least }
 }
 
 const SVG = 'xmlns="http://www.w3.org/2000/svg"'
@@ -1459,8 +1489,7 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
     }
   }
 
-  // The branch's mark is drawn only in the desktop app; elsewhere it is the word `git`.
-  const room = e.surface === 'terminal' ? GLYPHS : e.surface === 'desktop' ? IMAGES : { ...IMAGES, icon: 3 }
+  const room = e.surface === 'terminal' ? GLYPHS : e.surface === 'desktop' ? CARDS : LABELS
   const { rows, detail: d } = fit(figures, opts.columns, onBar, room, stepsFor(settings.numbers))
   const count = d.exact ? withCommas : compact
   const color = (percent: number | undefined): Level => level(percent, settings)

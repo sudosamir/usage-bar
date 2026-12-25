@@ -83,7 +83,7 @@ test('narrowing the panel drops one detail at a time, least useful first, then s
 
   // Where each step starts, from the cell estimates: a part counted too wide or too narrow moves these. Update them
   // when a part's text changes, after checking the real band.
-  expect(goneAt).toEqual({ sevenReset: 101, exact: 91, ctxWord: 83, gauge: 79, oneRow: 71 })
+  expect(goneAt).toEqual({ sevenReset: 111, exact: 100, ctxWord: 93, gauge: 89, oneRow: 81 })
   const order = ['sevenReset', 'exact', 'ctxWord', 'gauge', 'oneRow'].map(detail => goneAt[detail] ?? 0)
   expect(order.every(at => at > 20)).toBe(true)
   expect([...order].sort((a, b) => b - a)).toEqual(order)
@@ -95,7 +95,7 @@ test('narrowing the panel drops one detail at a time, least useful first, then s
   await ui.unmount()
 })
 
-test('compact numbers keep three figures at most and round to the next unit', { options: { numbers: 'auto' } }, async ($, on) => {
+test('compact numbers keep three figures at most and round to the next unit', { options: { numbers: 'compact' } }, async ($, on) => {
   mock.clock(on, { now: NOW })
   layoutIs(on)
   usageIs(on, 23, 58, 23)

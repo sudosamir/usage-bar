@@ -1,0 +1,68 @@
+import { expect, test } from 'claude-code/testing'
+
+import { ALL_ITEMS, BAND, startShowing } from './kit'
+
+// Whether a row really fits: each drawn row is measured here with VS Code's own font on Windows (Segoe UI), in the
+// width of `0`, as `bodyColumns` counts. Checked against two screen recordings of 2026-12-25, where the ⚙ and
+// “0 files” had dropped to a row of their own.
+
+/** Characters by width, the wider of regular and semibold. */
+const FONT: readonly (readonly [number, string])[] = [
+  [0.45, '.,:'], [0.5, 'ijl '], [0.55, 'I'], [0.65, 'ft'], [0.7, 'r'], [0.75, 'J/'], [0.8, 's*'], [0.85, 'cz'], [0.9, 'L↑↓'], [0.95, 'akvxyEF'], [1, 'eST17'],
+  [1.05, 'Y02345689$'], [1.1, 'bdghnopquBPZ'], [1.15, 'CKRX'], [1.2, 'V│'], [1.25, 'A'], [1.3, 'GU+−'], [1.35, 'DH'], [1.4, 'wNOQ'], [1.55, '%'], [1.6, '↻⚙'],
+  [1.65, 'm'], [1.7, 'M'], [1.8, 'W'], [1.85, '—'],
+]
+const PIXELS = 7 // of one cell: `0` at 13 px
+const BESIDE = 0.55 // what VS Code adds after a clickable word, and before one that follows a figure
+
+type Node = string | { type: string; key?: string; props?: Record<string, unknown>; children?: unknown }
+const childrenOf = (node: Exclude<Node, string>): Node[] => {
+  const all = node.children ?? node.props?.children ?? []
+  return (Array.isArray(all) ? all.flat(9) : [all]).filter(child => child !== null && child !== undefined && child !== false) as Node[]
+}
+const textWidth = (text: string): number =>
+  [...text].reduce((sum, char) => {
+    const known = FONT.find(([, chars]) => chars.includes(char))
+    if (known === undefined) throw new Error(`no width for “${char}”`)
+    return sum + known[0]
+  }, 0)
+const isButton = (node: Node): boolean => typeof node !== 'string' && node.type === 'Button'
+const widthOf = (node: Node): number => {
+  if (typeof node === 'string') return textWidth(node)
+  const { type, props = {} } = node
+  if (type === 'Svg') return Number(props.width) / PIXELS
+  if (type === 'Box' && typeof props.width === 'number') return props.width
+  const children = childrenOf(node)
+  if (type === 'Button' && children.length === 0) return textWidth(String(props.label ?? '')) + BESIDE
+  const gaps = Math.max(0, children.length - 1) * Number(props.columnGap ?? 0)
+  const beside = Number(props.columnGap ?? 0) > 0 ? 0 : children.reduce((sum: number, child, i) => sum + (isButton(child) ? (i > 0 ? 2 : 1) * BESIDE : 0), 0)
+  return gaps + beside + children.reduce((sum: number, child) => sum + widthOf(child), 0)
+}
+const rowsOf = (node: Node): Node[] => {
+  if (typeof node === 'string') return []
+  return /^row(-\d+)?$/.test(String(node.key ?? node.props?.key ?? '')) ? [node] : childrenOf(node).flatMap(rowsOf)
+}
+
+const DEFAULT = ['five', 'fiveReset', 'pace', 'ctx', 'cost', 'last', 'prompts', 'branch']
+const DEV = ['ctx', 'branch', 'edits', 'tools', 'agents', 'mcp', 'last', 'cost']
+for (const [name, items] of [['the default bar', DEFAULT], ['the Dev mode preset', DEV], ['the Everything preset', ALL_ITEMS]] as const) {
+  test(`${name}: every row fits in VS Code, at every width of the panel`, { timeoutMs: 30_000 }, async ($, on) => {
+    const { ui } = await startShowing([$, on], items)
+    const tooWide: string[] = []
+    let spare = Infinity // the least room left in a row drawn in full, on one line: what the estimate has too much
+    for (let bodyColumns = 170; bodyColumns >= 40; bodyColumns--) {
+      await ui.redraw({ ...BAND.props, bodyColumns })
+      const rows = rowsOf((await ui.drawn()) as Node)
+      expect(rows.length).toBeGreaterThan(0)
+      rows.forEach((row, i) => {
+        const width = widthOf(row)
+        if (rows.length === 1) spare = Math.min(spare, bodyColumns - width)
+        if (width > bodyColumns) tooWide.push(`${bodyColumns}: row ${i + 1} takes ${width.toFixed(1)}`)
+      })
+    }
+    expect(tooWide).toEqual([])
+    // Not too careful either: details would go, and rows split, before they have to.
+    if (items !== ALL_ITEMS) expect(spare).toBeLessThan(5)
+    await ui.unmount()
+  })
+}

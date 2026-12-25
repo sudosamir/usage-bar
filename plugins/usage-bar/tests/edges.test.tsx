@@ -140,8 +140,9 @@ test('in the terminal a little use shows as a little, not as none', { options: {
 
 // Widths
 
-// `5h`, the gauge (7 cells as an image, 5 as glyphs), `38%`, a space between each, and 3 cells for the ⚙.
-for (const [surface, fits] of [['vscode', 17], ['terminal', 15]] as const) {
+// `5h`, the gauge, `38%`, a space between each, and the ⚙. In the terminal 2 + 5 + 3 characters and 3 for the ⚙; in an
+// app 2.1 + 6.6 + 3.9 by its letters and 4 for the ⚙, and VS Code adds about one more beside its buttons.
+for (const [surface, fits] of [['vscode', 20], ['desktop', 19], ['terminal', 15]] as const) {
   test(`${surface}: the gauge goes when it and the ⚙ no longer fit beside the figure, below ${fits} cells`, { options: { terminal: true } }, async ($, on) => {
     const { ui } = await startShowing([$, on], ['five'], undefined, undefined, {
       store: { layout: ['five', 'fiveReset', 'pace', 'ctx', 'cost', 'last', 'prompts', 'branch'].map(id => ({ id, on: id === 'five' })) },

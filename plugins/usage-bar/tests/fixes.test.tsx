@@ -517,13 +517,13 @@ test('the ⚙ pane counts wide characters in what fits, and says when the 7-day 
     return line
   }
   await $.classic.UserPromptSubmit({ session_title: 'x'.repeat(15), prompt: 'x' } as never)
-  const latin = await fits(100)
+  const latin = await fits(110)
   await $.classic.UserPromptSubmit({ session_title: '汉'.repeat(15), prompt: 'x' } as never)
-  expect([latin, await fits(100)].map(line => line?.slice(0, 11))).toEqual(['Fits on one', 'Wraps to 2 '])
+  expect([latin, await fits(110)].map(line => line?.slice(0, 11))).toEqual(['Fits on one', 'Wraps to 2 '])
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await pane.press({ key: 'preset-limits' })
   await pane.unmount()
-  expect(await fits(40)).toBe('Fits on one row in your panel, with the 7-day reset left out to make room.')
+  expect(await fits(55)).toBe('Fits on one row in your panel, with the 7-day reset left out to make room.')
   expect(await fits(200)).toBe('Fits on one row in your panel.')
 })
 

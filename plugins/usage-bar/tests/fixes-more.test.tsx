@@ -129,10 +129,11 @@ test('what fits counts a dash for MCP, and wide characters in a model’s and a 
     return said
   }
   const both = ['Fits on one row', 'Wraps to 2 rows']
-  expect(await fits(['mcp', 'clock'], 5 + 3 + 5 + 3)).toEqual(both) // `MCP —`, the separator, `13:00`, the ⚙
-  expect(await fits(['branch', 'clock'], 24 + 3 + 5 + 3)).toEqual(both)
+  // The narrowest whole width: `MCP —` 7.6, the separator 3.2, `13:00` 5.5, the ⚙ 4.5; ten wide characters are 20.
+  expect(await fits(['mcp', 'clock'], 21)).toEqual(both)
+  expect(await fits(['branch', 'clock'], 37)).toEqual(both)
   await step($, wide)
-  expect(await fits(['model', 'clock'], 26 + 3 + 5 + 3)).toEqual(both)
+  expect(await fits(['model', 'clock'], 41)).toEqual(both)
 })
 
 test('the 7-day reset left out of a bar of two rows is said too; not on the bar at all, it isn’t', async ($, on) => {
@@ -152,7 +153,7 @@ test('the 7-day reset left out of a bar of two rows is said too; not on the bar 
     await pane.unmount()
   }
   await press('preset-minimal')
-  expect(await fits(30)).toBe('Fits on one row in your panel.')
+  expect(await fits(40)).toBe('Fits on one row in your panel.')
   await press('preset-limits')
   expect(await fits(26)).toBe(
     'Wraps to 2 rows in your panel; the first ends at 5-hour reset. The 7-day reset is left out to make room. Remove an item or pick a shorter preset.',
