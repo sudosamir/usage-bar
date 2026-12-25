@@ -7,22 +7,22 @@
 **Works everywhere:** Claude desktop app, VS Code and terminal.
 
 <p align="center">
-  <img src="docs/images/live.gif" alt="A new chat in VS Code: a first message is sent, and usage-bar fills in with the 5h usage, its reset, the pace, context, cost estimate, last turn and prompts">
+  <img src="docs/images/live.gif" width="848" alt="A new chat in VS Code: a first message is sent, and usage-bar fills in with the 5h usage, its reset, the pace, context, cost estimate, last turn and prompts">
 </p>
 
 <p align="center">
   <b>VS Code</b><br><br>
-  <img src="docs/images/bar.png" alt="usage-bar above the prompt box in VS Code: 5h usage, its reset, time to the limit, context, cost estimate, last turn and prompts">
+  <img src="docs/images/bar-wide.png" width="848" alt="usage-bar above the prompt box in VS Code: 5h usage, its reset, time to the limit, context, cost estimate, last turn and prompts">
 </p>
 
 <p align="center">
   <b>Desktop app</b><br><br>
-  <img src="docs/images/desktop.png" alt="usage-bar above the prompt box in the desktop app, with the ⚙ at its right end">
+  <img src="docs/images/desktop-wide.png" width="848" alt="usage-bar above the prompt box in the desktop app, with the ⚙ at its right end">
 </p>
 
 <p align="center">
   <b>Terminal</b>, with the Dev mode preset and an item clicked for its details<br><br>
-  <img src="docs/images/terminal.png" alt="usage-bar in the terminal: context, lines changed, tool calls, running agents, MCP servers, last turn and cost estimate, with the details of the lines changed above the bar">
+  <img src="docs/images/terminal.png" width="848" alt="usage-bar in the terminal: context, lines changed, tool calls, running agents, MCP servers, last turn and cost estimate, with the details of the lines changed above the bar">
 </p>
 
 ## Install
