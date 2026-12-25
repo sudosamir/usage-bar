@@ -38,6 +38,12 @@ export type Repo = {
 /** The ⚙ pane's last change, for its Undo: the layouts before and after it, and what it did. */
 export type Undo = { layout: Layout; after: Layout; label: string; id: number }
 
+/** A 5-hour window as kept in `$.store` under `history`: when it resets, its highest % seen, and when it was first seen at the limit. */
+export type Past = { readonly at: number; readonly percent: number; readonly full?: number }
+
+/** A preset of the person's own, kept in `$.store` under `presets`: the items on the bar, in order. */
+export type Preset = { readonly name: string; readonly items: readonly ItemId[] }
+
 /** An item the bar can show. */
 export type ItemId =
   | 'ctx'
@@ -91,6 +97,10 @@ declare module 'claude-code' {
       details: string
       /** The ⚙ pane asks "Reset the bar to the default?" while this is true. */
       confirm: boolean
+      /** The ⚙ pane shows the field for a new preset's name. */
+      naming: boolean
+      /** The person's preset the ⚙ pane asks "Delete…?" about, by name; '' for none. */
+      dropping: string
       /** The ⚙ pane's last change, which its Undo takes back for a few seconds; null for none. */
       undo: Undo | null
       /** The main loop's model and effort (from each model request) and the session's name (from each prompt). */

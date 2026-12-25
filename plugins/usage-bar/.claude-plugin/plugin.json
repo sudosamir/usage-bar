@@ -1,6 +1,6 @@
 {
   "name": "usage-bar",
-  "version": "0.9.4",
+  "version": "0.10.0",
   "description": "A row above the prompt with your Claude usage: context, tokens, 5h/7d limits with resets and pace, cost estimate, session time, prompts, tool calls, MCP and more; pick and order the items in its ⚙ pane",
   "author": {
     "name": "sudosamir.com",

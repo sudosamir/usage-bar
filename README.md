@@ -58,12 +58,17 @@ In the terminal the bar is off at first: type `/config` and turn on **Show in th
 Green is fine, yellow starts at 60%, red at 80%. The context turns red shortly before Claude Code compacts the chat,
 which can be well before 80%. **Click any item** to see its details.
 
+**Click 5h** to see how your last five 5-hour windows went. The list starts empty and fills up while you use Claude Code;
+usage on another device after Claude Code's last answer isn't in it.
+
 You can add more: 7-day limit, tokens, model, effort, session time and name, Claude's working time, lines changed,
 running agents, tool calls, MCP servers and a clock.
 
 ## Make it yours
 
 Press **⚙** at the end of the bar to add, remove or reorder items, or pick a ready-made preset. Your choice is saved.
+
+**Save this bar** keeps the bar you made as a preset of your own, one click away. Save under the same name to update it.
 
 <p align="center">
   <img src="docs/images/settings.gif" alt="The ⚙ pane in VS Code, with the bar under it: a click on ⚙ opens it, a look through the whole pane, the presets from Minimal to Everything, a reset to the default, and an item moved to the end and back to the top; the bar follows each click">

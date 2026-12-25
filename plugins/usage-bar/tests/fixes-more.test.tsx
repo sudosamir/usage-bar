@@ -506,6 +506,7 @@ const contested = async ([$, on]: Parameters<TestBody>, theirs: string[]) => {
   const toasts = toastsOf(on)
   on('store.get', (_, e) => (e.key === 'layout' ? { ...held } : { value: undefined, version: 0 }))
   on('store.set', (_, e) => {
+    if (e.key !== 'layout') return { value: { isSet: true, version: 1 } } as never
     const next = theirs.shift()
     if (next !== undefined) Object.assign(held, { value: only(...shownIn(held.value), ...(next === '' ? [] : [next])), version: held.version + 1 })
     if (e.ifVersion !== undefined && e.ifVersion !== held.version) return { value: { isSet: false, version: held.version } } as never

@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register, SessionRateLimit, SessionUsage } from 'claude-code'
 
-import type { ItemId, Layout, Repo, Running, Tally, Undo } from '../types'
+import type { ItemId, Layout, Past, Preset, Repo, Running, Tally, Undo } from '../types'
 
 // A row in the band above the prompt with the person's Claude usage: context, tokens, the 5h/7d limits and the items
 // they add in the ⚙ pane. Drawn in VS Code, the desktop app and mobile; in the terminal only when the person turns that
@@ -27,6 +27,10 @@ const selected = atom({ plugin: 'usage-bar', key: 'selected' } as const, '')
 const details = atom({ plugin: 'usage-bar', key: 'details' } as const, '')
 const confirm = atom({ plugin: 'usage-bar', key: 'confirm' } as const, false)
 const undo = atom({ plugin: 'usage-bar', key: 'undo' } as const, null as Undo | null)
+/** The ⚙ pane's field for a new preset's name is open. */
+const naming = atom({ plugin: 'usage-bar', key: 'naming' } as const, false)
+/** The person's preset the ⚙ pane asks about deleting, by name; '' for none. */
+const dropping = atom({ plugin: 'usage-bar', key: 'dropping' } as const, '')
 /** How long the ⚙ pane offers Undo after a change. */
 const UNDO_MS = 10_000
 const repo = atom({ plugin: 'usage-bar', key: 'repo' } as const, { known: false, isRepo: false, label: '', dirty: false })
@@ -76,7 +80,7 @@ const describe = (id: ItemId, s: Settings): string => {
     case 'tokens':
       return 'Tokens this session, subagents included. ↑ is what Claude read: your prompts, files, tool results, and the conversation it re-reads on every call (mostly cheap cache reads). ↓ is what it wrote.'
     case 'five':
-      return `Your 5-hour usage limit: how much of the current 5-hour window you have used, as a gauge and a %. ${hasYellow ? `Yellow from ${s.warnAt}%, red` : 'Red'} from ${s.alertAt}%.`
+      return `Your 5-hour usage limit: how much of the current 5-hour window you have used, as a gauge and a %. ${hasYellow ? `Yellow from ${s.warnAt}%, red` : 'Red'} from ${s.alertAt}%. Click it on the bar for your last windows.`
     case 'fiveReset':
       return 'When the current 5-hour window resets and your 5-hour usage starts again from 0.'
     case 'pace':
@@ -208,6 +212,25 @@ const moved = (list: Layout, id: ItemId, by: -1 | 1): Layout => {
 const isSameBar = (a: Layout, b: Layout): boolean => {
   const shown = (list: Layout) => list.filter(item => item.on).map(item => item.id).join()
   return shown(a) === shown(b)
+}
+
+/** The person's own presets: how many at most, and how long a name. */
+const MOST_PRESETS = 8
+const NAME_LENGTH = 20
+/** A preset's name as typed, fit to draw: one line, cut to length. */
+const presetName = (text: string): string => graphemes(clean(text).trim()).slice(0, NAME_LENGTH).join('').trim()
+const isSameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+
+/** Saved presets made whole for this version: what it doesn't know (an item from another version), repeats and empty ones are dropped. */
+const presetsOf = (stored: unknown): readonly Preset[] => {
+  const presets: Preset[] = []
+  for (const entry of Array.isArray(stored) ? (stored as unknown[]) : []) {
+    const { name: given, items: ids } = (entry ?? {}) as { name?: unknown; items?: unknown }
+    const name = typeof given === 'string' ? presetName(given) : ''
+    const items = Array.isArray(ids) ? [...new Set((ids as unknown[]).filter(isItem))] : []
+    if (name !== '' && items.length > 0 && !presets.some(one => isSameName(one.name, name))) presets.push({ name, items })
+  }
+  return presets.slice(0, MOST_PRESETS)
 }
 
 /** The ⚙ pane's id. */
@@ -569,7 +592,6 @@ const textOf = (text: string): string => cut(clean(text), 200)
 
 const promptsWord = (n: number): string => (n === 1 ? 'prompt' : 'prompts')
 
-const agentsText = (n: number): string => `${n} ${n === 1 ? 'agent' : 'agents'}`
 
 /** US dollars: cents under $100, whole dollars from there. */
 const money = (usd: number): string => (usd < 100 ? `$${usd.toFixed(2)}` : `$${Math.round(usd)}`)
@@ -1250,8 +1272,65 @@ const watchLimits = async ($: EngineInterface, s: Settings): Promise<void> => {
   if (isWarned) chime($, 'warning') // one for all of them
 }
 
+/** Tries of a change to a saved value while other sessions save theirs in between. */
+const MOST_TRIES = 6
+
+/**
+ * Applies a change to a value every session shares in `$.store`, on top of what was saved last. `how` returning what it
+ * was given saves nothing. Rejects when it can't be read or saved.
+ */
+const changeKept = async <T,>($: EngineInterface, key: string, of: (stored: unknown) => T, how: (now: T) => T): Promise<void> => {
+  for (let tries = 0; tries < MOST_TRIES; tries++) {
+    const held = await $.store.get(key, { isVersioned: true })
+    const now = of(held.value)
+    const next = how(now)
+    if (next === now || (await $.store.set(key, next, { ifVersion: held.version })).isSet) return
+  }
+  throw new Error('another session keeps changing it')
+}
+
+/** The earlier 5-hour windows a click on `5h` lists; one more is kept, the window running now. */
+const PAST_SHOWN = 5
+
+/** The kept windows, newest first, without what makes no sense. */
+const pastOf = (stored: unknown): readonly Past[] =>
+  (Array.isArray(stored) ? (stored as unknown[]) : [])
+    .flatMap((entry): Past[] => {
+      const { at, percent, full } = (entry ?? {}) as { at?: unknown; percent?: unknown; full?: unknown }
+      if (typeof at !== 'number' || typeof percent !== 'number') return []
+      return [{ at, percent: Math.min(100, Math.max(0, Math.round(percent))), ...(typeof full === 'number' ? { full } : {}) }]
+    })
+    .sort((a, b) => b.at - a.at)
+
+/** The reading this load of the module kept last: one no higher needs no look at the store. */
+const noted = { at: 0, percent: -1, isFull: false }
+
+/**
+ * Keeps the 5h window's highest reading for the list of earlier windows. The figures only grow within a window, so a
+ * lower one is an old one, of a session left open.
+ */
+const keepWindow = async ($: EngineInterface): Promise<void> => {
+  const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
+  const limit = windowOf(usage.rateLimits, 'five_hour')
+  const at = resetTime(limit)
+  if (limit === undefined || !(at > now)) return // no reset time tells no window; one that is over was kept while it ran
+  const percent = Math.min(100, Math.round(limit.percentUsed))
+  const isFull = limit.percentUsed >= 100 // 99.6 % shows as 100 as well
+  const isSame = (other: number) => Math.abs(other - at) < SAME_WINDOW
+  if (isSame(noted.at) && percent <= noted.percent && (noted.isFull || !isFull)) return
+  await changeKept($, 'history', pastOf, list => {
+    const kept = list.find(one => isSame(one.at))
+    if (kept !== undefined && percent <= kept.percent && (kept.full !== undefined || !isFull)) return list
+    const full = kept?.full ?? (isFull ? now : undefined)
+    const newest: Past = { at, percent: Math.max(percent, kept?.percent ?? 0), ...(full === undefined ? {} : { full }) }
+    return [newest, ...list.filter(one => one !== kept)].sort((a, b) => b.at - a.at).slice(0, PAST_SHOWN + 1)
+  })
+  Object.assign(noted, { at, percent, isFull })
+}
+
 /** The checks a new measurement calls for: where auto-compact comes, for the context's color, and the warnings. */
 const watch = async ($: EngineInterface, s: Settings): Promise<void> => {
+  await keepWindow($).catch(() => undefined) // the next check tries again
   if (!(await readSwitches($))) return // the next check reads them again
   // Only for someone to see: the context's color on the bar, or its warning.
   const isUsed = (await read($, warnings)) || (await read($, layout)).some(item => item.id === 'ctx' && item.on)
@@ -1282,6 +1361,13 @@ const saveLayout = async ($: EngineInterface, how: (list: Layout) => Layout): Pr
     await update($, layout, () => next)
     return { before, after: next, isChanged }
   }
+}
+
+/** Closes what the ⚙ pane was asking: to reset the bar, a preset's name, to delete one. */
+const closeQuestions = async ($: EngineInterface): Promise<void> => {
+  await update($, confirm, () => false)
+  await update($, naming, () => false)
+  await update($, dropping, () => '')
 }
 
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
@@ -1394,7 +1480,8 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
     const noPace = () => {
       const time = resetTime(five)
       if (!Number.isFinite(time)) return 'No reset time was reported, so the pace can’t be told.'
-      return `Too early to tell the pace: it shows ${PACE_AFTER} minutes into the 5-hour window.`
+      const left = PACE_AFTER - (FIVE_HOURS - (time - now) / 60_000)
+      return `Too early to tell the pace. It appears in ${span(Math.ceil(left))}, once ${PACE_AFTER} minutes of this window have passed.`
     }
     switch (id) {
       case 'ctx':
@@ -1612,7 +1699,40 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       item
     )
   }
-  return { shown, rows, d, figures, draw, detailsOf }
+
+  /** The day a window began: `Today`, `Thu` within a week, else `Dec 12`. */
+  const dayOf = (time: number): string => {
+    const date = new Date(time)
+    if (date.toDateString() === new Date(now).toDateString()) return 'Today'
+    return now - time < 6 * 24 * 3_600_000 ? DAYS[date.getDay()]! : date.toDateString().slice(4, 10)
+  }
+  /** What a click on `5h` lists under its words: the last windows that are over, `most` at most, newest first. */
+  const history = async (most: number): Promise<JSX.Element[]> => {
+    const past = pastOf(await $.store.get('history').catch(() => undefined)).filter(one => one.at <= now)
+    // Without a reading there may never be one (an API key): nothing is promised.
+    if (past.length === 0) return fivePct === undefined ? [] : [<Text dimColor>Your 5-hour windows will be listed here once they end.</Text>]
+    return [
+      <Text dimColor>Earlier 5-hour windows, as last seen here</Text>,
+      ...past.slice(0, Math.max(1, Math.min(PAST_SHOWN, most))).map(({ at, percent, full }) => (
+        <Box key={`past-${at}`} flexDirection="row" flexWrap="nowrap" alignItems="center" columnGap={2}>
+          <Box width={6} flexShrink={0}>
+            <Text>{dayOf(at - FIVE_HOURS * 60_000)}</Text>
+          </Box>
+          <Box flexShrink={0}>
+            <Text tabular>{`${clockOf(at - FIVE_HOURS * 60_000)} – ${clockOf(at)}`}</Text>
+          </Box>
+          {opts.columns > 0 && opts.columns < NARROW
+            ? []
+            : [picture(gauge(percent, color(percent)), `${percent}% of the 5-hour limit used`, 46, 8, gaugeGlyphs(percent), color(percent))]}
+          <Box width={4} flexShrink={0} justifyContent="flex-end">
+            <Text bold tabular color={color(percent).text}>{`${percent}%`}</Text>
+          </Box>
+          {full === undefined ? [] : [<Text dimColor>{`limit reached by ${clockOf(full)}`}</Text>]}
+        </Box>
+      )),
+    ]
+  }
+  return { shown, rows, d, figures, draw, detailsOf, history }
 }
 
 /**
@@ -1650,7 +1770,7 @@ export const register: Register = (on, options) => {
     await update($, layout, () => layoutOf(stored))
     // An Undo or a question left open by the last load, whose timer is gone.
     await update($, undo, () => null)
-    await update($, confirm, () => false)
+    await closeQuestions($)
     // The countdowns and the clock move while the session is idle: redraw every 15 seconds. Git once a minute.
     $.clock.every(15_000, () => {
       void update($, tick, n => n + 1)
@@ -1788,7 +1908,7 @@ export const register: Register = (on, options) => {
       return next(e)
     }
     barColumns = e.props.bodyColumns
-    const { shown, rows, draw, detailsOf } = await sceneOf($, e, settings, { columns: e.props.bodyColumns, isClickable: true })
+    const { shown, rows, draw, detailsOf, history } = await sceneOf($, e, settings, { columns: e.props.bodyColumns, isClickable: true })
     const { Box, Text, Button } = $.ui.resolve(e)
     const bar = () => <Text dimColor>│</Text>
     const gear = () => (
@@ -1801,7 +1921,7 @@ export const register: Register = (on, options) => {
           // Opened while an item's details show: that item comes selected.
           const open = await read($, details)
           if (open !== '' && shown.includes(open as ItemId)) await update($, selected, () => open)
-          await update($, confirm, () => false) // asked before the pane was closed
+          await closeQuestions($) // asked before the pane was closed
           await $.ui.open({ id: PANE, title: 'usage-bar' })
         }}
       />
@@ -1821,6 +1941,8 @@ export const register: Register = (on, options) => {
      */
     const open = (await read($, details)) as ItemId | ''
     const said = open !== '' && shown.includes(open) ? detailsOf(open) : undefined
+    // What the band has room for without scrolling, less its frame, those words, the list's heading and the bar.
+    const past = said !== undefined && open === 'five' ? await history(e.props.maxRows - 3 - said.length - rows.length) : []
     const panel =
       said === undefined
         ? []
@@ -1830,6 +1952,7 @@ export const register: Register = (on, options) => {
                 {said.map(line => (
                   <Text>{line}</Text>
                 ))}
+                {past}
               </Box>
               <Button key="details-close" plain dimColor label="✕" onPress={() => update($, details, () => '')} />
             </Box>,
@@ -1846,7 +1969,7 @@ export const register: Register = (on, options) => {
   // and the phone draw a Button's label alone. A narrow pane (the phone, a slim side panel) puts each sample under its
   // name. Minimized in the desktop app, the pane is a glance at the limits.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Link } = $.ui.resolve(e)
+    const { Box, Text, Button, Link, Input } = $.ui.resolve(e)
     const items = await read($, layout)
     const shown = items.filter(item => item.on).map(item => item.id)
     /** What an item just added may need. Not awaited: git can be slow, the pane isn't. */
@@ -1887,6 +2010,7 @@ export const register: Register = (on, options) => {
 
     const last = await read($, undo)
     const isConfirming = await read($, confirm)
+    const asked = await read($, dropping)
     const isWarning = await read($, warnings)
     const isLoud = await read($, sound)
     /** When the context warns, in the words of the switch's line. */
@@ -2024,8 +2148,49 @@ export const register: Register = (on, options) => {
       )
     }
 
-    /** The preset that is the bar now, if one is. */
-    const active = PRESETS.find(([, , ids]) => ids.length === shown.length && ids.every((id, i) => shown[i] === id))?.[0]
+    /** Whether a preset is the bar now. */
+    const isBar = (ids: readonly ItemId[]) => ids.length === shown.length && ids.every((id, i) => shown[i] === id)
+    const active = PRESETS.find(([, , ids]) => isBar(ids))?.[0]
+    const apply = async (name: string, ids: readonly ItemId[]): Promise<void> => {
+      await changeWithUndo(preset(ids), `Applied ${name}`)
+      await update($, selected, () => '')
+    }
+    const own = presetsOf(await $.store.get('presets').catch(() => undefined))
+    const isNaming = await read($, naming)
+    const dropped = own.find(one => one.name === asked)
+    /** Changes the person's presets, on top of what any session saved, and draws them; false when that failed. */
+    const changeOwn = async (how: (list: readonly Preset[]) => readonly Preset[]): Promise<boolean> => {
+      try {
+        await changeKept($, 'presets', presetsOf, how)
+      } catch (error) {
+        await $.ui.toast(clean(`Your presets could not be saved: ${reasonOf(error).slice(0, 200)}`), { timeoutMs: WARNING_MS })
+        return false
+      }
+      await update($, tick, n => n + 1)
+      return true
+    }
+    /** Saves the bar under a name: a new preset, or that of the same name brought up to date. */
+    const saveAs = async (typed: string): Promise<void> => {
+      const name = presetName(typed)
+      if (name === '') return
+      const builtIn = PRESETS.find(([, given]) => isSameName(given, name))
+      if (builtIn !== undefined) return $.ui.toast(`“${builtIn[1]}” is a built-in preset. Pick another name.`, { timeoutMs: WARNING_MS })
+      const next: Preset = { name, items: (await read($, layout)).filter(item => item.on).map(item => item.id) }
+      let isUpdate = false
+      let isTooMany = false
+      const isSaved = await changeOwn(list => {
+        isUpdate = list.some(one => isSameName(one.name, name))
+        isTooMany = !isUpdate && list.length >= MOST_PRESETS
+        if (isTooMany || next.items.length === 0) return list
+        return isUpdate ? list.map(one => (isSameName(one.name, name) ? next : one)) : [...list, next]
+      })
+      if (!isSaved) return
+      if (isTooMany) return $.ui.toast(`You have ${MOST_PRESETS} presets, the most there can be. Delete one first.`, { timeoutMs: WARNING_MS })
+      await update($, naming, () => false)
+      if (isUpdate) await $.ui.toast(`Updated your preset “${name}”.`)
+    }
+    // A phone app may draw nothing for a text field, and doesn't say so: there presets apply, and are saved in the other apps.
+    const canSave = e.surface !== 'mobile' && shown.length > 0
     /** The terminal: one-line adds, the + in the accent, no box (a boxed button there is three rows tall). */
     const isTerminal = e.surface === 'terminal'
     /** An item to add: a boxed “+ name”, as the presets; in the terminal one line of text. */
@@ -2106,13 +2271,57 @@ export const register: Register = (on, options) => {
                 key={`preset-${id}`}
                 label={id === active ? `✓ ${name}` : name}
                 {...(id === active ? { variant: 'primary' as const } : {})}
-                onPress={async () => {
-                  await changeWithUndo(preset(ids), `Applied ${name}`)
-                  await update($, selected, () => '')
-                }}
+                onPress={() => apply(name, ids)}
               />
             ))}
           </Box>
+          {own.length === 0 && !canSave
+            ? []
+            : [
+                <Box key="own-presets" flexDirection={isNarrow ? 'column' : 'row'} flexWrap="nowrap" columnGap={2} marginTop={1}>
+                  <Box width={isNarrow ? undefined : 8} flexShrink={0}>
+                    <Text dimColor>Yours</Text>
+                  </Box>
+                  <Box key="own-list" flexDirection="row" columnGap={2} rowGap={1} flexWrap="wrap" flexShrink={1} alignItems="center">
+                    {own.map(({ name, items: ids }, i) => (
+                      <Box key={`own-line-${i}`} flexDirection="row" flexWrap="nowrap" columnGap={1} alignItems="center">
+                        <Button
+                          key={`own-${i}`}
+                          label={isBar(ids) ? `✓ ${name}` : name}
+                          {...(isBar(ids) ? { variant: 'primary' as const } : {})}
+                          onPress={() => apply(name, ids)}
+                        />
+                        <Button key={`own-delete-${i}`} plain dimColor hover={{ color: 'red' }} label="✕" onPress={() => update($, dropping, () => name)} />
+                      </Box>
+                    ))}
+                    {canSave && !isNaming ? [<Button key="preset-save" label="+ Save this bar" onPress={() => update($, naming, () => true)} />] : []}
+                  </Box>
+                </Box>,
+              ]}
+          {canSave && isNaming
+            ? [
+                <Box key="preset-field" flexDirection="row" columnGap={1} rowGap={1} flexWrap="wrap" alignItems="center" marginTop={1}>
+                  <Input key="preset-name" label="Name: " placeholder="My preset" submitLabel="save" autoFocus onSubmit={saveAs} />
+                  <Button key="preset-cancel" label="Cancel" onPress={() => update($, naming, () => false)} />
+                </Box>,
+              ]
+            : []}
+          {dropped === undefined
+            ? []
+            : [
+                <Box key="preset-delete" flexDirection="row" columnGap={2} rowGap={1} alignItems="center" flexWrap="wrap" marginTop={1}>
+                  <Text>{`Delete your preset “${dropped.name}”?`}</Text>
+                  <Button
+                    key="preset-delete-yes"
+                    label="Yes, delete"
+                    variant="primary"
+                    onPress={async () => {
+                      if (await changeOwn(list => list.filter(one => one.name !== dropped.name))) await update($, dropping, () => '')
+                    }}
+                  />
+                  <Button key="preset-delete-no" label="No" onPress={() => update($, dropping, () => '')} />
+                </Box>,
+              ]}
         </Box>
         <Box key="add-section" flexDirection="column">
           <Text bold>Add to the bar</Text>

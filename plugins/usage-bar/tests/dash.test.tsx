@@ -41,7 +41,12 @@ test('one limit missing while another is known: no word of an API key', async ($
 test('the pace in a window’s first 10 minutes says when it shows', async ($, on) => {
   const said = await clicked([$, on], 'pace', { rateLimits: [{ kind: 'five_hour', percentUsed: 2, resetsAt: inMinutes(5 * 60 - 4) }] })
   expect(said).toMatch(/5-hour limit 2% used/)
-  expect(said).toMatch(/Too early to tell the pace: it shows 10 minutes into the 5-hour window\.$/)
+  expect(said).toMatch(/Too early to tell the pace\. It appears in 6m, once 10 minutes of this window have passed\.$/)
+})
+
+test('the pace seconds before it shows: in 1m, never in 0m', async ($, on) => {
+  const said = await clicked([$, on], 'pace', { rateLimits: [{ kind: 'five_hour', percentUsed: 2, resetsAt: inMinutes(5 * 60 - 9.8) }] })
+  expect(said).toMatch(/It appears in 1m, once/)
 })
 
 test('the pace after the window ended waits for the next answer, not for 10 minutes', async ($, on) => {
@@ -64,5 +69,5 @@ test('context without a reading says when it comes', async ($, on) => {
 
 test('with readings, nothing about dashes', async ($, on) => {
   const said = await clicked([$, on], 'five', {})
-  expect(said).toMatch(/^5-hour limit 38% used; resets at .*At this rate the window ends near 69%\.$/)
+  expect(said).toMatch(/^5-hour limit 38% used; resets at .*At this rate the window ends near 69%\.Your 5-hour windows will be listed here once they end\.$/)
 })
