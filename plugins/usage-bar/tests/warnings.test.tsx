@@ -174,7 +174,7 @@ test('the ⚙ pane’s switch: on shows a sample message and is kept; off stops 
   expect(await words()).toMatch(/Off: no message at 80% of a limit or near auto-compact/)
   await pane.press({ key: 'warnings' })
   expect(held.valueOf_('warnings')).toBe(true)
-  expect(toasts).toEqual(['Sample: a warning shows here when your 5-hour or 7-day limit reaches 80%, or the context nears auto-compact.'])
+  expect(toasts).toEqual(['Sample: a warning shows here when your 5-hour or 7-day limit reaches 80%, or the context is nearly full.'])
   expect(await words()).toMatch(/On: a message at 80% of a limit or near auto-compact/)
   usage.rateLimits = [five(82)]
   await check()

@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
 
-import { ALL_ITEMS, BAND, NOW, START, TRANSCRIPT, after, prompted, said, sessionIs, startShowing, storeHolds, textsOf, turn, usageIs } from './kit'
+import { ALL_ITEMS, BAND, NOW, START, TRANSCRIPT, after, filesAre, prompted, said, sessionIs, shownTokens, startShowing, storeHolds, textsOf, turn, usageIs } from './kit'
 
 // More of what 0.9.2 fixes: the cases that `fixes.test.tsx` left open, each found by breaking the code on purpose.
 
@@ -400,7 +400,7 @@ test('a limit that reset two days ago: its details name the day', async ($, on) 
   const { ui } = await startShowing([$, on], ['seven'], undefined, undefined, { usage: { rateLimits: [{ kind: 'seven_day', percentUsed: 92, resetsAt: at.toISOString() }] } })
   await ui.press({ key: 'item-seven' })
   const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
-  expect((await words(ui))[0]).toBe(`Your 7-day limit reset at ${at.toDateString().slice(0, 3)} ${time}; it was at 92%.`)
+  expect((await words(ui))[0]).toBe(`Your 7-day limit reset at ${at.toDateString().slice(0, 3)} ${time} (last reading: 92%).`)
   await ui.unmount()
 })
 
@@ -427,9 +427,9 @@ for (const [what, first, then] of [
 // --- The context and auto-compact
 
 /** A session whose context and auto-compact point the test sets; `asked` counts the looks for that point. */
-const filling = async ([$, on]: Parameters<TestBody>, surfaces: string[] = ['vscode']) => {
+const filling = async ([$, on]: Parameters<TestBody>, surfaces: string[] = ['vscode'], isFailing = false) => {
   const clock = mock.clock(on, { now: NOW })
-  const now = { id: 's1', transcriptPath: '', tokens: 100_000, window: 1_000_000, at: 400_000 as number | undefined, asked: 0, isFailing: false }
+  const now = { id: 's1', transcriptPath: '', tokens: 100_000, window: 1_000_000, at: 400_000 as number | undefined, asked: 0, isFailing }
   on('session.usage', (_, e) => {
     const isAsked = (e as { breakdown?: string }).breakdown === 'summary'
     if (isAsked) now.asked++
@@ -723,4 +723,75 @@ test('a model chosen in the first 15 seconds shows; a moment without a model cha
   await clock.advance(15_000)
   expect((await after(ui, 'model'))?.text).toBe('Sonnet 5.6')
   await ui.unmount()
+})
+
+test('two commands at once that change one file, each its own way: both changes count', async ($, on) => {
+  const record = (...added: string[]) =>
+    row({ type: 'user', toolUseResult: { bashEditDiff: { files: [{ filePath: '/w/a', hunks: [{ lines: added }] }], shared: true } } })
+  const { ui } = await startShowing([$, on], ['edits'], lines(record('+1', '+2'), record('+3', '+4', '+5')))
+  const texts = await words(ui)
+  expect(texts).toContain('+5')
+  expect(texts).toContain('1 file')
+  await ui.unmount()
+})
+
+test('a message whose later row has a smaller input: the larger one counts', { options: { numbers: 'full' } }, async ($, on) => {
+  const { ui } = await startShowing([$, on], ['tokens'], lines(said('m1', 1_000, 0, 0, 1), said('m1', 0, 0, 0, 50)))
+  expect(await shownTokens(ui)).toEqual(['1,000', '50'])
+  await ui.unmount()
+})
+
+test('the first prompt after a /clear hidden from the mod, written as it enters: counted once', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  usageIs(on, 21, 38, 12)
+  storeHolds(on, only('prompts'))
+  let now = { id: 's1', transcriptPath: '' }
+  sessionIs(on, () => now)
+  const files: Record<string, string> = {}
+  filesAre(on, files)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_, e) => {
+    files['/t/s2.jsonl'] = `${prompted('hi', NOW)}\n`
+    return { text: e.text }
+  })
+  await $.session.start(START)
+  now = { id: 's2', transcriptPath: '/t/s2.jsonl' }
+  await $.prompt.submit({ text: 'hi', wait: false, origin: { kind: 'composer' } } as never)
+  await clock.advance(15_000)
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await before(ui, /^prompts?$/)).toBe('1')
+  await ui.unmount()
+})
+
+test('the next window’s figures come with the reset itself: still one message', async ($, on) => {
+  const limit = (at: number) => [{ kind: 'five_hour', percentUsed: 40, resetsAt: stamp(NOW + at) }]
+  const usage = { rateLimits: limit(20_000) }
+  let toasts: string[] = []
+  const { ui, clock } = await startShowing([$, on], ['five'], undefined, () => {
+    toasts = toastsOf(on)
+    on('session.surfaces', () => ({ value: ['vscode'] }))
+  }, { usage })
+  await clock.advance(15_000)
+  usage.rateLimits = limit(20_000 + 300 * MIN)
+  for (let i = 0; i < 4; i++) await clock.advance(15_000)
+  expect(toasts).toEqual(['Your 5-hour limit has reset. Full budget again.'])
+  await ui.unmount()
+})
+
+test('with auto-compact off the context’s details name no point of 0 tokens', async ($, on) => {
+  const { now, to } = await filling([$, on])
+  now.at = undefined
+  await to(200_000)
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await ui.press({ key: 'item-ctx' })
+  const said = (await words(ui)).join(' ')
+  expect(said).toMatch(/Context 20% of the 1M window \(200,000 tokens\)\./)
+  expect(said).not.toMatch(/at about/)
+  await ui.unmount()
+})
+
+test('a Claude Code that doesn’t tell where it compacts: the warning at 80% of the window', async ($, on) => {
+  const { toasts, to } = await filling([$, on], ['vscode'], true)
+  await to(800_000)
+  expect(toasts).toEqual(['The context is at 80%. Finish this task or start a new chat soon.'])
 })

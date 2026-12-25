@@ -77,7 +77,7 @@ declare module 'claude-code' {
        * again from the transcript.
        */
       tokens: Shaped<Tally>
-      /** The token count at which Claude Code compacts by itself, for the context's color and warning; 0 for none known. */
+      /** The token count at which Claude Code compacts by itself, for the context's color and warning; 0 while not known, -1 when that is off. */
       compactAt: number
       /** Bumped to redraw: by each usage measurement and every 15 seconds for the countdowns and the clock. */
       tick: number

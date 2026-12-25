@@ -35,7 +35,9 @@ const tick = atom({ plugin: 'usage-bar', key: 'tick' } as const, 0)
 const warnings = atom({ plugin: 'usage-bar', key: 'warnings' } as const, true)
 /** The chime with those warnings and with a limit's reset, off until turned on: the switch below that one. */
 const sound = atom({ plugin: 'usage-bar', key: 'sound' } as const, false)
-/** The token count at which Claude Code compacts the conversation by itself; 0 while not known, or when that is off. */
+/** In place of the auto-compact point when auto-compact is off. */
+const NEVER = -1
+/** The token count at which Claude Code compacts the conversation by itself; 0 while not known, NEVER when that is off. */
 const compactAt = atom({ plugin: 'usage-bar', key: 'compactAt' } as const, 0)
 const running = atom({ plugin: 'usage-bar', key: 'running' } as const, { model: '', effort: '', title: '' } as Running)
 
@@ -70,7 +72,7 @@ const describe = (id: ItemId, s: Settings): string => {
   const colors = hasYellow ? `Green below ${s.warnAt}%, yellow from ${s.warnAt}%, red from ${s.alertAt}%.` : `Green below ${s.alertAt}%, red from there.`
   switch (id) {
     case 'ctx':
-      return `How full the context window is: the share of the model's whole window (1M or 200k tokens) the conversation takes now. The pie fills as it grows. Claude Code compacts the conversation before it is full: yellow when that comes closer, red shortly before. With auto-compact off: ${colors}`
+      return `How full the context window is: the share of the model's whole window (1M or 200k tokens) the conversation takes now. The pie fills as it grows. Claude Code compacts the conversation before it is full: yellow from ${COMPACT_WARN}% of the way there, red from ${COMPACT_ALERT}%. With auto-compact off: ${colors}`
     case 'tokens':
       return 'Tokens this session, subagents included. ↑ is what Claude read: your prompts, files, tool results, and the conversation it re-reads on every call (mostly cheap cache reads). ↓ is what it wrote.'
     case 'five':
@@ -78,7 +80,7 @@ const describe = (id: ItemId, s: Settings): string => {
     case 'fiveReset':
       return 'When the current 5-hour window resets and your 5-hour usage starts again from 0.'
     case 'pace':
-      return 'Where your 5-hour usage ends up if you keep working at your average rate so far in this window. In red, "limit in 1h 20m": at that rate you hit the limit before the reset. A dash in the first 10 minutes.'
+      return 'Where your 5-hour usage ends up if you keep working at your average rate so far in this window. In red, "limit in 1h 20m": at that rate you hit the limit before the reset. A dash in the first 10 minutes, and once the window is over.'
     case 'seven':
       return `Your weekly usage limit: how much of the current 7-day window you have used. ${colors}`
     case 'sevenReset':
@@ -914,6 +916,7 @@ const seed = async ($: EngineInterface, session: string, transcriptPath: string)
 
 const readTotals = async ($: EngineInterface, session: string, transcriptPath: string): Promise<void> => {
   let counted: Omit<Tally, 'session'> = EMPTY
+  let isGivenUp = false
   for (let i = 0; i < 3; i++) {
     const before = live.count
     try {
@@ -923,12 +926,14 @@ const readTotals = async ($: EngineInterface, session: string, transcriptPath: s
       const now = await $.clock.now()
       if (now - reading.failedAt >= TRY_GAP) Object.assign(reading, { failedAt: now, failures: reading.failures + 1 })
       if (reading.failures < MOST_FAILURES) throw error // the next check tries again
+      isGivenUp = true
       break
     }
     if (live.count === before) break
   }
   if (reading.session !== session) return // another session was asked for meanwhile
-  await update($, tokens, (t): Tally => (t.session === session ? t : { ...counted, session }))
+  // Given up: what was counted live since the mod loaded is all there is (it has no session's name yet).
+  await update($, tokens, (t): Tally => (t.session === session ? t : { ...(isGivenUp && t.session === '' ? t : counted), session }))
 }
 
 /** How much of the transcript's end is read for the session's name. */
@@ -998,8 +1003,8 @@ const asked = { session: '', model: '', window: 0, tokens: 0 }
 
 /**
  * Asks Claude Code where it compacts the conversation by itself: at each start, for a new model, and when the context moved by 5 % of its
- * window or `isFresh` says so, since the answer has the whole context estimated (on this computer). 0 when that is off,
- * or this version doesn't tell.
+ * window or `isFresh` says so, since the answer has the whole context estimated (on this computer). NEVER when that is
+ * off, 0 when this version doesn't tell.
  */
 const followCompaction = async ($: EngineInterface, isFresh = false): Promise<number> => {
   const [{ context }, session, model] = await Promise.all([$.session.usage(), $.session.id(), $.session.model().catch(() => '')])
@@ -1015,7 +1020,7 @@ const followCompaction = async ($: EngineInterface, isFresh = false): Promise<nu
     return read($, compactAt)
   }
   const breakdown = answer.context.breakdown
-  const point = breakdown?.isAutoCompactEnabled === true ? count(breakdown.autoCompactThreshold) : 0
+  const point = breakdown === undefined ? 0 : breakdown.isAutoCompactEnabled ? count(breakdown.autoCompactThreshold) : NEVER
   if ((await read($, compactAt)) !== point) await update($, compactAt, () => point)
   return point
 }
@@ -1166,6 +1171,17 @@ const claimWindow = async ($: EngineInterface, kind: string, at: number): Promis
   }
 }
 
+/** Reads the switches as any session last set them; nothing saved is warnings on, sound off. False when one was pressed meanwhile. */
+const readSwitches = async ($: EngineInterface): Promise<boolean> => {
+  const before = presses.count
+  const isOn = (await $.store.get('warnings').catch(() => undefined)) !== false
+  const isLoud = await isSoundOn($)
+  if (presses.count !== before) return false // what was read is old
+  if ((await read($, warnings)) !== isOn) await update($, warnings, () => isOn)
+  if ((await read($, sound)) !== isLoud) await update($, sound, () => isLoud)
+  return true
+}
+
 /**
  * A toast when the 5h or the 7d usage reaches the red threshold, or the context nears auto-compact (that threshold, with
  * auto-compact off): once per window over all sessions,
@@ -1173,14 +1189,7 @@ const claimWindow = async ($: EngineInterface, kind: string, at: number): Promis
  * checks at once show one toast.
  */
 const watchLimits = async ($: EngineInterface, s: Settings): Promise<void> => {
-  // The store has the switches as any session last set them; nothing there is warnings on, sound off.
-  const before = presses.count
-  const isOn = (await $.store.get('warnings').catch(() => undefined)) !== false
-  const isLoud = await isSoundOn($)
-  if (presses.count !== before) return // pressed meanwhile: what was read is old
-  if ((await read($, warnings)) !== isOn) await update($, warnings, () => isOn)
-  if ((await read($, sound)) !== isLoud) await update($, sound, () => isLoud)
-  if (!isOn || !(await isShown($))) return
+  if (!(await read($, warnings)) || !(await isShown($))) return
   const [usage, now, session] = await Promise.all([$.session.usage(), $.clock.now(), $.session.id()])
   let isWarned = false
   for (const [kind, name] of [['five_hour', '5-hour'], ['seven_day', '7-day']] as const) {
@@ -1213,7 +1222,10 @@ const watchLimits = async ($: EngineInterface, s: Settings): Promise<void> => {
 
 /** The checks a new measurement calls for: where auto-compact comes, for the context's color, and the warnings. */
 const watch = async ($: EngineInterface, s: Settings): Promise<void> => {
-  if (await isShown($)) await followCompaction($).catch(() => undefined)
+  if (!(await readSwitches($))) return // the next check reads them again
+  // Only for someone to see: the context's color on the bar, or its warning.
+  const isUsed = (await read($, warnings)) || (await read($, layout)).some(item => item.id === 'ctx' && item.on)
+  if (isUsed && (await isShown($))) await followCompaction($).catch(() => undefined)
   await watchLimits($, s)
 }
 
@@ -1229,11 +1241,12 @@ const saveLayout = async ($: EngineInterface, how: (list: Layout) => Layout): Pr
     const isChanged = !isSameBar(before, next)
     if (isChanged) {
       try {
-        const { isSet } = await $.store.set('layout', next, { ifVersion: held?.version ?? 0 })
+        // Not readable just now: saved as it is here, with no version to compare.
+        const isSet = held === undefined ? (await $.store.set('layout', next), true) : (await $.store.set('layout', next, { ifVersion: held.version })).isSet
         if (!isSet && tries < 5) continue // another session saved in between: again, on top of its change
         if (!isSet) throw new Error('another session keeps changing it')
       } catch (error) {
-        await $.ui.toast(clean(`The bar could not be saved, so this change is for this session only: ${reasonOf(error)}`), { timeoutMs: WARNING_MS })
+        await $.ui.toast(clean(`The bar could not be saved, so this change is for this session only: ${reasonOf(error).slice(0, 200)}`), { timeoutMs: WARNING_MS })
       }
     }
     await update($, layout, () => next)
@@ -1335,7 +1348,7 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       const time = new Date(resetTime(limit))
       const day = time.toDateString() === new Date(now).toDateString() ? '' : `${DAYS[time.getDay()]} `
       return [
-        `Your ${name} limit reset at ${day}${clockOf(time.getTime())}; it was at ${Math.round(limit?.percentUsed ?? 0)}%.`,
+        `Your ${name} limit reset at ${day}${clockOf(time.getTime())} (last reading: ${Math.round(limit?.percentUsed ?? 0)}%).`,
         'Claude’s next answer brings the new window’s figures.',
       ]
     }
@@ -1361,7 +1374,9 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
             (usage.context.tokens === undefined ? '.' : ` (${withCommas(usage.context.tokens)} tokens).`),
           point > 0
             ? `Claude Code compacts the conversation at about ${compact(point)} tokens (${Math.round((point / usage.context.window) * 100)}%).`
-            : 'Claude Code compacts the conversation before the window is full.',
+            : point === NEVER
+              ? 'Auto-compact is off, so Claude Code does not compact this chat by itself.'
+              : 'Claude Code compacts the conversation before the window is full.',
         ]
       case 'tokens':
         return [
@@ -1845,6 +1860,8 @@ export const register: Register = (on, options) => {
     const isConfirming = await read($, confirm)
     const isWarning = await read($, warnings)
     const isLoud = await read($, sound)
+    /** When the context warns, in the words of the switch's line. */
+    const nearFull = (await read($, compactAt)) === NEVER ? 'the context' : 'near auto-compact'
     /** The warning's sound, to try it; says why when there is none to hear. */
     const trySound = async (): Promise<void> => {
       const problem = await playSound($, 'warning').then(
@@ -2101,7 +2118,7 @@ export const register: Register = (on, options) => {
           <Text bold>Warnings</Text>
           <Box flexDirection="row" columnGap={2} rowGap={1} alignItems="center" flexWrap="wrap" marginTop={1}>
             <Text dimColor>
-              {isWarning ? 'On: a' : 'Off: no'} message at {settings.alertAt}% of a limit or near auto-compact
+              {isWarning ? 'On: a' : 'Off: no'} message at {settings.alertAt}% of a limit or {nearFull}
             </Text>
             <Button
               key="warnings"
@@ -2114,7 +2131,7 @@ export const register: Register = (on, options) => {
                 if (isWarning) return
                 // A sample, so the person sees where a warning shows; then a real one, if it is due already. It doesn't
                 // say “on”: it may still show once the switch is off again.
-                const sample = `Sample: a warning shows here when your 5-hour or 7-day limit reaches ${settings.alertAt}%, or the context nears auto-compact.`
+                const sample = `Sample: a warning shows here when your 5-hour or 7-day limit reaches ${settings.alertAt}%, or the context is nearly full.`
                 await $.ui.toast(sample, { timeoutMs: WARNING_MS })
                 await watchLimits($, settings)
               }}

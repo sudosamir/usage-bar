@@ -181,6 +181,16 @@ test('a transcript that can never be read is given up after 5 tries: the session
   await ui.unmount()
 })
 
+test('prompts sent while the transcript can’t be read still count once it is given up', async ($, on) => {
+  const { ui, clock } = await readingBy([$, on], locked)
+  await typed($)
+  await typed($)
+  expect(await before(ui, /^prompts?$/)).toBe('2')
+  for (let i = 0; i < 10; i++) await clock.advance(15_000)
+  expect(await before(ui, /^prompts?$/)).toBe('2')
+  await ui.unmount()
+})
+
 test('a transcript in Chinese, cut inside characters: no piece grows over the 4 MiB a read may return', async ($, on) => {
   const text = `${row({ type: 'user', message: { role: 'user', content: '汉'.repeat(3_000_000) } })}\n${TWO}`
   const bytes = new TextEncoder().encode(text)
@@ -289,7 +299,7 @@ for (const [percent, minutes] of [[92, -1], [100, -1], [100, 0]] as const) {
     expect(texts.filter(text => /%|limit|reached|0m/.test(text) && text !== '21%')).toEqual([])
     for (const word of ['5h', '7d', 'pace', '↻']) expect((await after(ui, word))?.text).toBe('—')
     await ui.press({ key: 'item-seven' })
-    expect((await words(ui))[0]).toMatch(new RegExp(`^Your 7-day limit reset at .*; it was at ${percent}%\\.$`))
+    expect((await words(ui))[0]).toMatch(new RegExp(`^Your 7-day limit reset at .* \\(last reading: ${percent}%\\)\\.$`))
     await ui.unmount()
   })
 }
@@ -316,7 +326,7 @@ test('a reset time moved by a moment just before it: one message, when the later
 // --- The context and auto-compact
 
 /** A session in a 1M window that compacts at `compact.at` (undefined: off). Set `tokens`, then `check()`. */
-const filling = async ([$, on]: Parameters<TestBody>, tokens: number, at: number | undefined, model = () => 'claude-opus-5-5') => {
+const filling = async ([$, on]: Parameters<TestBody>, tokens: number, at: number | undefined, model = () => 'claude-opus-5-5', shown = ['ctx'], saved: Record<string, unknown> = {}) => {
   const clock = mock.clock(on, { now: NOW })
   const compact = { at, asked: 0, isBroken: false }
   const now = { tokens }
@@ -329,7 +339,8 @@ const filling = async ([$, on]: Parameters<TestBody>, tokens: number, at: number
     const context = { window: 1_000_000, tokens: now.tokens, percent: Math.round(now.tokens / 10_000), ...(isAsked ? { breakdown } : {}) }
     return { value: { startedAt: NOW, context, rateLimits: [] } } as never
   })
-  storeHolds(on, on_(['ctx']))
+  const layout = ['five', 'fiveReset', 'pace', 'ctx', 'cost', 'last', 'prompts', 'branch'].map(id => ({ id, on: shown.includes(id) }))
+  const store = storeHolds(on, layout, saved)
   sessionIs(on, () => ({ id: 's1', transcriptPath: '' }))
   events(on, model)
   on('session.surfaces', () => ({ value: ['vscode'] }))
@@ -344,7 +355,7 @@ const filling = async ([$, on]: Parameters<TestBody>, tokens: number, at: number
     await clock.advance(15_000)
     return (await after(ui, 'ctx'))?.color
   }
-  return { ui, compact, toasts, color, clock }
+  return { ui, compact, toasts, color, clock, store }
 }
 
 test('the context warns shortly before auto-compact: yellow at 75% of the way there, red and the message at 90%', async ($, on) => {
@@ -369,6 +380,11 @@ test('with auto-compact off the context goes by the whole window: yellow from 60
   expect(toasts).toEqual([])
   expect(await color(800_000)).toBe('red')
   expect(toasts).toEqual(['The context is at 80%. Finish this task or start a new chat soon.'])
+  await ui.press({ key: 'item-ctx' })
+  expect((await words(ui)).join(' ')).toMatch(/Auto-compact is off, so Claude Code does not compact this chat by itself\./)
+  const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await words(pane)).join(' ')).toMatch(/On: a message at 80% of a limit or the context/)
+  await pane.unmount()
   await ui.unmount()
 })
 
@@ -408,6 +424,17 @@ test('where auto-compact comes could not be asked: the last point stands, and th
   compact.isBroken = false
   compact.at = 700_000
   expect(await color(366_000)).toBe('green')
+  await ui.unmount()
+})
+
+test('with the context off the bar and warnings off, nobody needs the auto-compact point: it is not asked', async ($, on) => {
+  const { compact, color, clock, store, ui } = await filling([$, on], 200_000, 400_000, undefined, ['five'], { warnings: false })
+  await color(300_000)
+  expect(compact.asked).toBe(0)
+  store.put('warnings', true)
+  await clock.advance(15_000)
+  await clock.advance(15_000)
+  expect(compact.asked).toBe(1)
   await ui.unmount()
 })
 
@@ -603,6 +630,28 @@ test('a bar that can’t be saved: the change shows, with a message and Undo', a
   expect(toasts[0]).toMatch(/^The bar could not be saved, so this change is for this session only: ./)
   expect(await pane.find({ type: 'Button', key: 'undo' })).toBeDefined()
   await pane.unmount()
+})
+
+test('the saved bar can’t be read for a moment: the change is saved all the same', async ($, on) => {
+  let isLocked = false
+  const toasts: string[] = []
+  on('store.get', { key: 'layout' }, (_, e, next) => {
+    if (isLocked) throw new Error('locked')
+    return next(e)
+  })
+  const { ui, store } = await startShowing([$, on], ['ctx', 'five'], undefined, () =>
+    on('ui.toast', (_, e) => {
+      toasts.push(String((e as { text: unknown }).text))
+      return { value: undefined } as never
+    }),
+  )
+  const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  isLocked = true
+  await pane.press({ key: 'add-clock' })
+  expect(shownIn(store.valueOf_('layout'))).toContain('clock')
+  expect(toasts).toEqual([])
+  await pane.unmount()
+  await ui.unmount()
 })
 
 test('“Reset the bar?” left open when the pane was closed is not asked again', async ($, on) => {
