@@ -171,11 +171,11 @@ test('the ⚙ pane’s switch: on shows a sample message and is kept; off stops 
 
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
   const words = async () => (await textsOf(pane)).map(t => t.text).join(' ')
-  expect(await words()).toMatch(/Off: no message at 80% of a limit or the context/)
+  expect(await words()).toMatch(/Off: no message at 80% of a limit or near auto-compact/)
   await pane.press({ key: 'warnings' })
   expect(held.valueOf_('warnings')).toBe(true)
-  expect(toasts).toEqual(['Sample: a warning shows here when your 5-hour limit, 7-day limit or context reaches 80%.'])
-  expect(await words()).toMatch(/On: a message at 80% of a limit or the context/)
+  expect(toasts).toEqual(['Sample: a warning shows here when your 5-hour or 7-day limit reaches 80%, or the context nears auto-compact.'])
+  expect(await words()).toMatch(/On: a message at 80% of a limit or near auto-compact/)
   usage.rateLimits = [five(82)]
   await check()
   expect(toasts.length).toBe(2)

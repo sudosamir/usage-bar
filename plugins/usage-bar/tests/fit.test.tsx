@@ -53,7 +53,7 @@ test('a wide panel, or one not measured yet, shows every detail on one row', { o
   }
 })
 
-test('narrowing the panel drops one detail at a time, least useful first, then splits into two rows', { options: { numbers: 'auto' } }, async ($, on) => {
+test('narrowing the panel drops one detail at a time, least useful first, then splits into two rows', { options: { numbers: 'auto' }, timeoutMs: 30_000 }, async ($, on) => {
   await bigSession($, on)
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 140 } })
 

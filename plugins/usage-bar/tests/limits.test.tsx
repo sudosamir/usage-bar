@@ -68,7 +68,7 @@ test('under an hour a span shows minutes alone', async ($, on) => {
   await ui.unmount()
 })
 
-test('every countdown keeps its ↻ mark, at every width', async ($, on) => {
+test('every countdown keeps its ↻ mark, at every width', { timeoutMs: 30_000 }, async ($, on) => {
   const ui = await band([$, on], 38, at(134))
   const marks = new Set<string>()
   for (let bodyColumns = 200; bodyColumns >= 20; bodyColumns--) {

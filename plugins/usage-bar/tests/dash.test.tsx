@@ -46,8 +46,8 @@ test('the pace in a window’s first 10 minutes says when it shows', async ($, o
 
 test('the pace after the window ended waits for the next answer, not for 10 minutes', async ($, on) => {
   const said = await clicked([$, on], 'pace', { rateLimits: [{ kind: 'five_hour', percentUsed: 40, resetsAt: inMinutes(-3) }] })
-  expect(said).toMatch(/^5-hour limit 40% used; reset at /) // not “resets … in 0m”
-  expect(said).toMatch(/This window is over: Claude’s next answer brings the new one\.$/)
+  expect(said).toMatch(/^Your 5-hour limit reset at \d\d:\d\d; it was at 40%\./) // not “resets … in 0m”
+  expect(said).toMatch(/Claude’s next answer brings the new window’s figures\.$/)
   expect(said).not.toMatch(/Too early/)
 })
 

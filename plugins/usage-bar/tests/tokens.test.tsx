@@ -116,13 +116,13 @@ test('a tally v0.2 kept, without prompts or working time, is read again from the
   await ui.unmount()
 })
 
-test('a transcript over 4 MiB is read in pieces, a row cut between two pieces counted once', { options: { numbers: 'full' } }, async ($, on) => {
+test('a long transcript is read in pieces, a row cut between two pieces counted once', { options: { numbers: 'full' } }, async ($, on) => {
   mock.clock(on, { now: NOW })
   storeHolds(on, CLASSIC_LAYOUT)
   usageIs(on, 21, 38, 12)
   sessionIs(on, () => ({ id: 's1', transcriptPath: `${DIR}/s1.jsonl` }))
-  const PIECE = 4 * 1024 * 1024
-  // Prompts up to 50 bytes before the 4 MiB mark, so the next row straddles it.
+  const PIECE = 3 * 1024 * 1024 // as the mod reads them
+  // Prompts up to 50 bytes before a piece’s end, so the next row straddles it.
   const line = `${asked('x'.repeat(1_000))}\n`
   let text = ''
   while (text.length + 2 * line.length < PIECE - 50) text += line

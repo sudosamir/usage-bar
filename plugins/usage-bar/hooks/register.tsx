@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, PluginOptions, Register, SessionRateLimit } from 'claude-code'
+import type { EngineInterface, PluginOptions, Register, SessionRateLimit, SessionUsage } from 'claude-code'
 
 import type { ItemId, Layout, Repo, Running, Tally, Undo } from '../types'
 
@@ -21,7 +21,7 @@ const EMPTY: Tally = {
 }
 const tokens = atom({ plugin: 'usage-bar', key: 'tokens' } as const, EMPTY, {
   // An older shape (see the contract in ../types) is declined and read again from the transcript.
-  shape: 'tally-7',
+  shape: 'tally-8',
 })
 const selected = atom({ plugin: 'usage-bar', key: 'selected' } as const, '')
 const details = atom({ plugin: 'usage-bar', key: 'details' } as const, '')
@@ -35,6 +35,8 @@ const tick = atom({ plugin: 'usage-bar', key: 'tick' } as const, 0)
 const warnings = atom({ plugin: 'usage-bar', key: 'warnings' } as const, true)
 /** The chime with those warnings and with a limit's reset, off until turned on: the switch below that one. */
 const sound = atom({ plugin: 'usage-bar', key: 'sound' } as const, false)
+/** The token count at which Claude Code compacts the conversation by itself; 0 while not known, or when that is off. */
+const compactAt = atom({ plugin: 'usage-bar', key: 'compactAt' } as const, 0)
 const running = atom({ plugin: 'usage-bar', key: 'running' } as const, { model: '', effort: '', title: '' } as Running)
 
 /** The items the bar can show, in their first order, and their names in the ⚙ pane. */
@@ -64,14 +66,15 @@ const ITEM_NAMES: Readonly<Record<ItemId, string>> = {
 }
 /** What each item does, shown under it when it is selected in the ⚙ pane: what it shows, how it counts, its colors. */
 const describe = (id: ItemId, s: Settings): string => {
-  const colors = `Green below ${s.warnAt}%, yellow from ${s.warnAt}%, red from ${s.alertAt}%.`
+  const hasYellow = s.warnAt < s.alertAt // else red starts first
+  const colors = hasYellow ? `Green below ${s.warnAt}%, yellow from ${s.warnAt}%, red from ${s.alertAt}%.` : `Green below ${s.alertAt}%, red from there.`
   switch (id) {
     case 'ctx':
-      return `How full the context window is: the share of the model's whole window (1M or 200k tokens) the conversation takes now. The pie fills as it grows; Claude Code compacts the conversation before it is full. ${colors}`
+      return `How full the context window is: the share of the model's whole window (1M or 200k tokens) the conversation takes now. The pie fills as it grows. Claude Code compacts the conversation before it is full: yellow when that comes closer, red shortly before. With auto-compact off: ${colors}`
     case 'tokens':
       return 'Tokens this session, subagents included. ↑ is what Claude read: your prompts, files, tool results, and the conversation it re-reads on every call (mostly cheap cache reads). ↓ is what it wrote.'
     case 'five':
-      return `Your 5-hour usage limit: how much of the current 5-hour window you have used, as a gauge and a %. Yellow from ${s.warnAt}%, red from ${s.alertAt}%.`
+      return `Your 5-hour usage limit: how much of the current 5-hour window you have used, as a gauge and a %. ${hasYellow ? `Yellow from ${s.warnAt}%, red` : 'Red'} from ${s.alertAt}%.`
     case 'fiveReset':
       return 'When the current 5-hour window resets and your 5-hour usage starts again from 0.'
     case 'pace':
@@ -103,7 +106,7 @@ const describe = (id: ItemId, s: Settings): string => {
     case 'agents':
       return 'How many subagents are working right now. Click it on the bar to see what each one is doing.'
     case 'model':
-      return 'The model answering in this session, as /model sets it. If a fallback model answers instead, it shows here.'
+      return 'The model answering in this session, as /model sets it. If a fallback model answers instead, it shows here. A switch shows within 15 seconds.'
     case 'effort':
       return 'How hard the model thinks: the effort level of the session’s last request (low, medium, high…). A dash until Claude first answers.'
     case 'title':
@@ -199,6 +202,12 @@ const moved = (list: Layout, id: ItemId, by: -1 | 1): Layout => {
   return copy
 }
 
+/** Whether two layouts show the same bar: the same items on, in the same order. */
+const isSameBar = (a: Layout, b: Layout): boolean => {
+  const shown = (list: Layout) => list.filter(item => item.on).map(item => item.id).join()
+  return shown(a) === shown(b)
+}
+
 /** The ⚙ pane's id. */
 const PANE = 'usage-bar'
 /** The ⚙ pane's name column, in cells: the longest name (“Claude’s working time”) and a gap. */
@@ -256,6 +265,54 @@ const settingsOf = (options: PluginOptions): Settings => {
 /** Green below `warnAt`, yellow below `alertAt`, red from there. */
 const level = (percent: number | undefined, s: Settings): Level =>
   percent === undefined ? UNKNOWN : percent >= s.alertAt ? RED : percent >= s.warnAt ? YELLOW : GREEN
+
+/** How near auto-compact (as a % of the way to it) the context turns yellow, and red: the red comes with the warning. */
+const COMPACT_WARN = 75
+const COMPACT_ALERT = 90
+
+/** The context's color, whether its warning is due, and whether it emptied enough to warn again. */
+const contextState = (context: SessionUsage['context'], at: number, s: Settings): { tint: Level; isDue: boolean; isRefilled: boolean } => {
+  const { tokens, percent } = context
+  if (at > 0 && tokens !== undefined) {
+    const share = (tokens / at) * 100
+    const tint = share >= COMPACT_ALERT ? RED : share >= COMPACT_WARN ? YELLOW : GREEN
+    return { tint, isDue: share >= COMPACT_ALERT, isRefilled: share < COMPACT_ALERT - REFILLED }
+  }
+  // Auto-compact off, or not known: the share of the whole window.
+  return { tint: level(percent, s), isDue: (percent ?? 0) >= s.alertAt, isRefilled: (percent ?? 0) < s.alertAt - REFILLED }
+}
+
+/**
+ * Text from outside (a branch, a session's name, a file, an agent, a server) made fit to draw: one line, without control
+ * characters, which make the engine refuse the whole drawing, and without the marks that turn the text around.
+ */
+const clean = (text: string): string =>
+  text
+    .replace(/\s*[\p{Cc}\u2028\u2029]+\s*/gu, ' ')
+    .replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '')
+    .trim()
+
+/** Characters as people see them: a joined emoji or a letter with its accents is one. */
+const SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+const graphemes = (text: string): string[] => [...SEGMENTER.segment(text)].map(part => part.segment)
+
+/** Chinese, Japanese and Korean characters, full-width forms and emoji take two cells. */
+const WIDE =
+  /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]|\p{Emoji_Presentation}|\uFE0F/u
+const cellsOf = (text: string): number => graphemes(text).reduce((sum, char) => sum + (WIDE.test(char) ? 2 : 1), 0)
+
+/** The text in at most `most` cells, cut with an ellipsis between two characters. */
+const cut = (text: string, most: number): string => {
+  if (cellsOf(text) <= most) return text
+  let kept = ''
+  let cells = 0
+  for (const char of graphemes(text)) {
+    cells += WIDE.test(char) ? 2 : 1
+    if (cells > most - 1) break
+    kept += char
+  }
+  return `${kept}…`
+}
 
 const withCommas = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 
@@ -322,7 +379,7 @@ type Figures = {
 }
 
 /**
- * Cells the pictures take. A character counts as one cell (the width of `0`, which `bodyColumns` counts in). The
+ * Cells the pictures take. A character counts as one cell (the width of `0`, which `bodyColumns` counts in), a wide one as two. The
  * pie and gauge images are 15 and 46 CSS pixels, about 2 and 7 cells; in the terminal they are 1 and 5 glyphs.
  */
 type Room = { readonly pie: number; readonly gauge: number; readonly icon: number }
@@ -340,22 +397,22 @@ const partCells = (f: Figures, d: Detail, room: Room): Record<ItemId, number> =>
   worked: 7 + f.worked.length,
   prompts: String(f.prompts).length + 1 + promptsWord(f.prompts).length,
   edits: f.edits.added.length + 1 + f.edits.removed.length + 1 + f.edits.files.length,
-  branch: room.icon + 1 + f.branch.label.length + (f.branch.dirty ? 1 : 0),
+  branch: room.icon + 1 + cellsOf(f.branch.label) + (f.branch.dirty ? 1 : 0),
   clock: f.clock.length,
   last: 5 + f.last.length,
   cost: 5 + f.cost.length,
   agents: f.agents === 0 ? 9 : agentsText(f.agents).length,
-  mcp: f.mcp === null ? 1 : f.mcp.total === 0 ? 6 : 4 + `${f.mcp.working}/${f.mcp.total}`.length,
+  mcp: f.mcp === null ? 5 : f.mcp.total === 0 ? 6 : 4 + `${f.mcp.working}/${f.mcp.total}`.length,
   tools: String(f.tools).length + 6,
-  model: 6 + f.model.length,
-  effort: 7 + f.effort.length,
-  title: 5 + f.title.length,
+  model: 6 + cellsOf(f.model),
+  effort: 7 + cellsOf(f.effort),
+  title: 5 + cellsOf(f.title),
   seven: 3 + f.seven.length,
   sevenReset: 2 + (f.sevenReset ?? '—').length,
 })
 
 /** Cells a row takes: its parts, and between two a separator with a space each side. */
-const rowCells = (parts: readonly number[], _d: Detail): number =>
+const rowCells = (parts: readonly number[]): number =>
   parts.length === 0 ? 0 : parts.reduce((sum, cells) => sum + cells, 0) + (parts.length - 1) * 3
 
 /** Cells the ⚙ takes at the first row's end, with its gap. */
@@ -365,12 +422,12 @@ const GEAR_CELLS = 3
  * Packs the items into rows of `columns` cells, each row as full as it goes (the first keeps room for the ⚙): the
  * fewest rows at that detail. An item wider than a row gets one of its own, and wraps inside it.
  */
-const pack = (cells: Readonly<Record<ItemId, number>>, items: readonly ItemId[], d: Detail, columns: number): ItemId[][] => {
+const pack = (cells: Readonly<Record<ItemId, number>>, items: readonly ItemId[], columns: number): ItemId[][] => {
   const rows: ItemId[][] = []
   let row: ItemId[] = []
   let room = columns - GEAR_CELLS
   for (const item of items) {
-    const width = rowCells([...row, item].map(id => cells[id]), d)
+    const width = rowCells([...row, item].map(id => cells[id]))
     if (row.length > 0 && width > room) {
       rows.push(row)
       row = []
@@ -401,13 +458,13 @@ const fit = (
   for (let count = 1; count <= shown.length; count++) {
     for (const d of steps) {
       const cells = partCells(f, d, room)
-      const rows = pack(cells, keptBy(d), d, columns)
-      const isWhole = rows.every((items, i) => rowCells(items.map(id => cells[id]), d) + (i === 0 ? GEAR_CELLS : 0) <= columns)
+      const rows = pack(cells, keptBy(d), columns)
+      const isWhole = rows.every((items, i) => rowCells(items.map(id => cells[id])) + (i === 0 ? GEAR_CELLS : 0) <= columns)
       if (rows.length <= count && isWhole) return { rows, detail: d }
     }
   }
   const least = steps[steps.length - 1] ?? most
-  return { rows: pack(partCells(f, least, room), keptBy(least), least, columns), detail: least }
+  return { rows: pack(partCells(f, least, room), keptBy(least), columns), detail: least }
 }
 
 const SVG = 'xmlns="http://www.w3.org/2000/svg"'
@@ -471,7 +528,12 @@ const modelName = (raw: string): string => {
 
 /** How long the session's name may be on the bar before it is cut with an ellipsis. */
 const TITLE_CELLS = 30
-const titleOf = (title: string): string => (title === '' ? '—' : title.length <= TITLE_CELLS ? title : `${title.slice(0, TITLE_CELLS - 1)}…`)
+const titleOf = (title: string): string => (title === '' ? '—' : cut(title, TITLE_CELLS))
+/** The same for a branch. */
+const BRANCH_CELLS = 40
+/** A name from outside among an item's details, and a longer text (an agent's task, a branch, a session's name). */
+const nameOf = (text: string): string => cut(clean(text), 60)
+const textOf = (text: string): string => cut(clean(text), 200)
 
 const promptsWord = (n: number): string => (n === 1 ? 'prompt' : 'prompts')
 
@@ -490,6 +552,8 @@ const duration = (ms: number): string => {
   if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
   return span(s / 60)
 }
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 /** The local time as `18:42`. */
 const clockOf = (now: number): string => {
@@ -517,26 +581,40 @@ const linesOf = (hunks: readonly unknown[]): { added: number; removed: number } 
   return { added, removed }
 }
 
+/** A short stand-in for a long text, to know it again without keeping it (two 32-bit hashes, FNV-1a). */
+const markOf = (text: string): string => {
+  let a = 0x811c9dc5
+  let b = 0x9dc5811c
+  for (let i = 0; i < text.length; i++) {
+    a = Math.imul(a ^ text.charCodeAt(i), 0x01000193)
+    b = Math.imul(b ^ text.charCodeAt(i), 0x01000197)
+  }
+  return `${text.length}.${a >>> 0}.${b >>> 0}`
+}
+
 /**
  * What a shell command changed, by Claude Code's own record of it: the patch of each file it shows, and for files past
- * those their numbers when given. Commands that ran at the same time each carry the changes of all (`shared`): the
- * first counts, noted in `counted`.
+ * those their numbers when given. Commands that ran at the same time each carry the others' changes too
+ * (`shared`), as far as those were made by then: each change of a file counts once, noted in `counted`.
  */
 const shellChanges = (diff: object, counted: Set<string>): Change[] => {
   const d = diff as { files?: unknown; changedFiles?: unknown; changedLines?: unknown; shared?: unknown }
   const files = (Array.isArray(d.files) ? d.files : []) as { filePath?: unknown; hunks?: unknown }[]
-  if (d.shared === true) {
-    const key = JSON.stringify(files)
-    if (counted.has(key)) return []
-    counted.add(key)
+  /** Whether a shared change was counted already, from another command's record. */
+  const isRepeat = (change: unknown): boolean => {
+    if (d.shared !== true) return false
+    const mark = markOf(JSON.stringify(change))
+    if (counted.has(mark)) return true
+    counted.add(mark)
+    return false
   }
   const changes: Change[] = []
   for (const f of files) {
-    if (typeof f?.filePath === 'string') changes.push({ file: f.filePath, ...linesOf(Array.isArray(f.hunks) ? f.hunks : []) })
+    if (typeof f?.filePath === 'string' && !isRepeat([f.filePath, f.hunks])) changes.push({ file: f.filePath, ...linesOf(Array.isArray(f.hunks) ? f.hunks : []) })
   }
   const lines = (Array.isArray(d.changedLines) ? d.changedLines : []) as ({ added?: unknown; removed?: unknown } | null)[]
   ;(Array.isArray(d.changedFiles) ? (d.changedFiles as unknown[]) : []).forEach((file, i) => {
-    if (typeof file !== 'string' || changes.some(change => change.file === file)) return
+    if (typeof file !== 'string' || files.some(f => f?.filePath === file) || isRepeat([file, lines[i]])) return
     changes.push({ file, added: count(lines[i]?.added), removed: count(lines[i]?.removed) })
   })
   return changes
@@ -564,6 +642,9 @@ const countedLive = new Set<string>()
 const branchOf = (r: Repo): { label: string; dirty: boolean } =>
   !r.known ? { label: '—', dirty: false } : r.isRepo ? { label: r.label, dirty: r.dirty } : { label: 'no repo', dirty: false }
 
+/** The tool counts with one more call of `name`, whatever it is called (`constructor` is no count of its own). */
+const withCall = (tools: Tally['tools'], name: string): Tally['tools'] => ({ ...tools, [name]: (Object.hasOwn(tools, name) ? (tools[name] ?? 0) : 0) + 1 })
+
 /** A tally with an edit's change added. */
 const withChange = (t: Tally, change: Change): Tally => ({
   ...t,
@@ -588,6 +669,12 @@ const resetTime = (limit: SessionRateLimit | undefined): number => {
   return Number.isFinite(at) ? at : NaN
 }
 
+/**
+ * Whether a window has reset since its reading, which comes with each of Claude's answers. Its figures are old news then:
+ * they show as a dash, not as 0 %, since another device may have used the new window already.
+ */
+const isOver = (limit: SessionRateLimit | undefined, now: number): boolean => now >= resetTime(limit)
+
 /** Time until a window resets, as `2h 14m` or `3d 4h`; null without a reset time. */
 const untilReset = (limit: SessionRateLimit | undefined, now: number): string | null => {
   const at = resetTime(limit)
@@ -609,11 +696,12 @@ const paceOf = (limit: SessionRateLimit | undefined, now: number, s: Settings): 
   const unknown: Pace = { word: 'pace', value: '—', tint: UNKNOWN }
   const at = resetTime(limit)
   if (limit === undefined || !Number.isFinite(at)) return unknown
+  if (isOver(limit, now)) return unknown
   const used = limit.percentUsed
   if (used >= 100) return { word: 'limit', value: 'reached', tint: RED }
   const left = (at - now) / 60_000
   const elapsed = FIVE_HOURS - left
-  if (elapsed < PACE_AFTER || left < 0) return unknown
+  if (elapsed < PACE_AFTER) return unknown
   const atReset = (used * FIVE_HOURS) / elapsed
   if (atReset >= 100) return { word: 'limit in', value: span(((100 - used) * elapsed) / used), tint: RED }
   const projected = Math.round(atReset)
@@ -623,8 +711,11 @@ const paceOf = (limit: SessionRateLimit | undefined, now: number, s: Settings): 
 const windowOf = (limits: readonly SessionRateLimit[], kind: string): SessionRateLimit | undefined =>
   limits.find(limit => limit.kind === kind)
 
-/** The most one `$.fs.read` returns: a transcript is read in pieces of this size. */
-const PIECE = 4 * 1024 * 1024
+/**
+ * A transcript is read in pieces of this size. One `$.fs.read` returns 4 MiB at most, counted after a character cut at an
+ * edge became U+FFFD, which is longer: a piece stays well below.
+ */
+const PIECE = 3 * 1024 * 1024
 
 /** Calls `onLine` with each line of a file, a line cut between two pieces joined first. */
 const eachLine = async ($: EngineInterface, path: string, onLine: (line: string) => void): Promise<void> => {
@@ -647,26 +738,59 @@ type Row = {
   isMeta?: unknown
   isSidechain?: unknown
   origin?: { kind?: unknown }
-  message?: { id?: unknown; usage?: Record<string, unknown> & { cache_creation?: Record<string, unknown> }; content?: unknown }
+  promptSource?: unknown
+  toolDenialKind?: unknown
+  toolDenialBeforeRun?: unknown
+  attachment?: { type?: unknown; commandMode?: unknown; origin?: { kind?: unknown } }
+  message?: { id?: unknown; model?: unknown; usage?: Record<string, unknown> & { cache_creation?: Record<string, unknown> }; content?: unknown }
 } | null
 
 const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
 
+type Block = { type?: unknown; id?: unknown; name?: unknown; text?: unknown; tool_use_id?: unknown; content?: unknown } | null
+const blocksOf = (content: unknown): readonly Block[] => (Array.isArray(content) ? (content as Block[]) : [])
+
+/** A slash command's row, a skill's too: the text Claude Code wraps around what was typed. */
+const isCommandText = (content: unknown): boolean => {
+  const text = typeof content === 'string' ? content : blocksOf(content).find(block => block?.type === 'text')?.text
+  return typeof text === 'string' && /^<command-(name|message)>/.test(text)
+}
+
+/**
+ * Whether the time up to this row was no work of Claude's. Reopening a chat adds rows to an old turn, dated then: an
+ * answer by no model (`<synthetic>`), and a result for a call the closing cut off. And a person was asked: a question
+ * of Claude's (`questions` has their ids), a permission they refused. Not a call they stopped while it ran.
+ */
+const isAfterIdle = (row: NonNullable<Row>, questions: ReadonlySet<unknown>): boolean => {
+  if (row.message?.model === '<synthetic>') return true
+  if (row.toolDenialKind === 'user-rejected' && row.toolDenialBeforeRun === true) return true
+  return blocksOf(row.message?.content).some(
+    block =>
+      block?.type === 'tool_result' &&
+      (questions.has(block.tool_use_id) || (typeof block.content === 'string' && block.content.startsWith('[Tool call interrupted: the session ended'))),
+  )
+}
+
 /**
  * The session's totals so far, from its transcript file and its subagents'
  * (`<session>/subagents/*.jsonl`). A message is written as one row per content
- * block, each carrying the message's usage, so each message id counts once.
+ * block, each carrying the message's usage, so each message id counts once: at
+ * its largest, since a first row can come before the answer's last count. Rejects when the
+ * transcript is there but can't be read.
  */
 const fromTranscript = async ($: EngineInterface, transcriptPath: string): Promise<Omit<Tally, 'session'>> => {
   const { session: _none, ...zero } = EMPTY
   let totals: Omit<Tally, 'session'> = { ...zero, files: [], tools: {} }
-  const seen = new Set<string>()
-  // A turn of the main loop: from the row that started it to its last answer or tool result.
-  let turn: { from: number; to: number } | undefined
+  const seen = new Map<string, { input: number; output: number }>()
+  // A turn of the main loop: from the row that started it to its last answer or tool result, less the idle time in it.
+  let turn: { from: number; to: number; idle: number } | undefined
+  /** Claude's questions to the person, by their calls' ids. */
+  const questions = new Set<unknown>()
   const endTurn = () => {
-    if (turn !== undefined && turn.to > turn.from) {
-      totals.workedMs += turn.to - turn.from
-      totals.lastTurnMs = turn.to - turn.from
+    const worked = turn === undefined ? 0 : turn.to - turn.from - turn.idle
+    if (worked > 0) {
+      totals.workedMs += worked
+      totals.lastTurnMs = worked
     }
     turn = undefined
   }
@@ -679,36 +803,49 @@ const fromTranscript = async ($: EngineInterface, transcriptPath: string): Promi
   }
   /** The main transcript's rows: prompts, and turns' times. */
   const step = (line: string) => {
-    if (!line.includes('"user"') && !line.includes('"assistant"')) return
+    if (!line.includes('"user"') && !line.includes('"assistant"') && !line.includes('"queued_command"')) return
     const row = parse(line)
     if (row === null || row.isSidechain === true || row.isMeta === true) return
     const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN
     const content = row.message?.content
+    if (row.type === 'attachment') {
+      // A prompt typed while Claude worked joins the running turn, as a row of its own kind.
+      const queued = row.attachment
+      if (queued?.type === 'queued_command' && queued.commandMode === 'prompt' && queued.origin?.kind === 'human') totals.prompts++
+      return
+    }
     if (row.type === 'user') {
       // A turn starts with a prompt (any sender's) or a slash command; a tool result goes on within one.
-      const isCommand = typeof content === 'string' && content.startsWith('<command-name>')
-      if (row.origin !== undefined || isCommand) {
+      const isCommand = isCommandText(content)
+      if (row.origin !== undefined || row.promptSource !== undefined || isCommand) {
         endTurn()
-        if (Number.isFinite(at)) turn = { from: at, to: at }
-        if (row.origin?.kind === 'human' && !isCommand) totals.prompts++
+        if (Number.isFinite(at)) turn = { from: at, to: at, idle: 0 }
+        // Some of the person's prompts in an app carry no origin, only where they came from.
+        const isPerson = row.origin === undefined ? row.promptSource === 'sdk' : row.origin.kind === 'human'
+        if (isPerson && !isCommand) totals.prompts++
         return
       }
     }
-    const isAnswer = row.type === 'assistant' || (Array.isArray(content) && content.some(block => block?.type === 'tool_result'))
-    if (isAnswer && turn !== undefined && Number.isFinite(at)) turn.to = Math.max(turn.to, at)
+    const blocks = blocksOf(content)
+    for (const block of row.type === 'assistant' ? blocks : []) {
+      if (block?.type === 'tool_use' && block.name === 'AskUserQuestion') questions.add(block.id)
+    }
+    const isAnswer = row.type === 'assistant' || blocks.some(block => block?.type === 'tool_result')
+    if (!isAnswer || turn === undefined || !(at > turn.to)) return
+    if (isAfterIdle(row, questions)) turn.idle += at - turn.to
+    turn.to = at
   }
   const toolIds = new Set<string>()
   const counted = new Set<string>()
   /** Any transcript's rows, subagents' too: tokens, tool calls, and the edits' changes. */
   const add = (line: string) => {
     if (line.includes('"tool_use"')) {
-      const content = parse(line)?.message?.content
-      for (const block of Array.isArray(content) ? (content as { type?: unknown; id?: unknown; name?: unknown }[]) : []) {
+      for (const block of blocksOf(parse(line)?.message?.content)) {
         if (block?.type !== 'tool_use' || typeof block.name !== 'string') continue
         const id = typeof block.id === 'string' ? block.id : ''
         if (id !== '' && toolIds.has(id)) continue // a row written again
         toolIds.add(id)
-        totals.tools = { ...totals.tools, [block.name]: (totals.tools[block.name] ?? 0) + 1 }
+        totals.tools = withCall(totals.tools, block.name)
       }
     }
     if (line.includes('"toolUseResult"')) {
@@ -721,11 +858,15 @@ const fromTranscript = async ($: EngineInterface, transcriptPath: string): Promi
     const row = parse(line)
     const message = row?.message
     if (row?.type !== 'assistant' || typeof message?.id !== 'string' || message.usage === undefined) return
-    if (seen.has(message.id)) return
-    seen.add(message.id)
     const used = message.usage
-    totals.input += count(used.input_tokens) + count(used.cache_read_input_tokens) + count(used.cache_creation_input_tokens)
-    totals.output += count(used.output_tokens)
+    const before = seen.get(message.id) ?? { input: 0, output: 0 }
+    const now = {
+      input: Math.max(before.input, count(used.input_tokens) + count(used.cache_read_input_tokens) + count(used.cache_creation_input_tokens)),
+      output: Math.max(before.output, count(used.output_tokens)),
+    }
+    seen.set(message.id, now)
+    totals.input += now.input - before.input
+    totals.output += now.output - before.output
   }
 
   if (transcriptPath === '') return totals // a session that keeps no transcript on this machine
@@ -734,8 +875,11 @@ const fromTranscript = async ($: EngineInterface, transcriptPath: string): Promi
       add(line)
       step(line)
     })
-  } catch {
-    return { ...zero, files: [], tools: {} } // none yet: a new session writes it with its first message
+  } catch (error) {
+    // None yet: a new session writes it with its first message. Any other failure may pass (a lock, a scanner).
+    const isMissing = /ENOENT/.test(String(error)) || !(await $.fs.exists(transcriptPath).catch(() => true))
+    if (!isMissing) throw error
+    return { ...zero, files: [], tools: {} }
   }
   endTurn()
   const folder = `${transcriptPath.replace(/\.jsonl$/, '')}/subagents`
@@ -748,11 +892,43 @@ const fromTranscript = async ($: EngineInterface, transcriptPath: string): Promi
   return totals
 }
 
-/** Reads the session's totals from its transcript, unless they are already this session's. */
+/** Live counts so far, in this load of the module: one that comes while a transcript is read has it read again. */
+const live = { count: 0 }
+/** The transcript being read, and how often in a row this session's could not be. */
+const reading: { session: string; done: Promise<void> | undefined; failures: number; failedAt: number } = { session: '', done: undefined, failures: 0, failedAt: 0 }
+/** Failed reads of one session's transcript before its totals start from 0: a file never readable isn't read for ever. */
+const MOST_FAILURES = 5
+/** Failures closer than this count as one (the checks are 15 seconds apart). */
+const TRY_GAP = 10_000
+
+/** Reads the session's totals from its transcript, unless they are already this session's. Rejects when it can't yet. */
 const seed = async ($: EngineInterface, session: string, transcriptPath: string): Promise<void> => {
   if ((await read($, tokens)).session === session) return // a hot reload or a compaction: keep counting
-  const counted = await fromTranscript($, transcriptPath)
-  await update($, tokens, (): Tally => ({ session, ...counted }))
+  if (reading.session !== session) Object.assign(reading, { session, done: undefined, failures: 0, failedAt: 0 })
+  // Two checks at once share one read: the later one would undo what was counted since the first.
+  reading.done ??= readTotals($, session, transcriptPath).finally(() => {
+    if (reading.session === session) reading.done = undefined
+  })
+  return reading.done
+}
+
+const readTotals = async ($: EngineInterface, session: string, transcriptPath: string): Promise<void> => {
+  let counted: Omit<Tally, 'session'> = EMPTY
+  for (let i = 0; i < 3; i++) {
+    const before = live.count
+    try {
+      counted = await fromTranscript($, transcriptPath)
+    } catch (error) {
+      // Several events can ask within a moment: together they are one try.
+      const now = await $.clock.now()
+      if (now - reading.failedAt >= TRY_GAP) Object.assign(reading, { failedAt: now, failures: reading.failures + 1 })
+      if (reading.failures < MOST_FAILURES) throw error // the next check tries again
+      break
+    }
+    if (live.count === before) break
+  }
+  if (reading.session !== session) return // another session was asked for meanwhile
+  await update($, tokens, (t): Tally => (t.session === session ? t : { ...counted, session }))
 }
 
 /** How much of the transcript's end is read for the session's name. */
@@ -780,7 +956,7 @@ const titleFromTranscript = async ($: EngineInterface, transcriptPath: string): 
       // the first line of the tail may be cut
     }
   }
-  const title = given !== '' ? given : generated
+  const title = clean(given !== '' ? given : generated)
   if (title !== '') await update($, running, now => (now.title === title ? now : { ...now, title }))
 }
 
@@ -790,31 +966,106 @@ const followTitle = async ($: EngineInterface): Promise<void> => {
   await titleFromTranscript($, transcriptPath)
 }
 
+/**
+ * The session whose name and effort `running` has, and the model /model had set when last looked. A /resume tells its new
+ * session before `$.session.id()` does: until `leavingUntil`, the old id (`leaving`) is no switch back.
+ */
+const known = { session: '', model: '', leaving: '', leavingUntil: 0 }
+
 /** Reads the session's totals if they are another session's: a /clear or a switch whose start event never came. */
 const followSession = async ($: EngineInterface): Promise<void> => {
   const [session, { transcriptPath }] = await Promise.all([$.session.id(), $.session.info()])
+  if (known.session !== session) {
+    if (session === known.leaving && (await $.clock.now()) < known.leavingUntil) return
+    const isSwitch = known.session !== ''
+    known.session = session
+    // The last chat's name and effort go with it.
+    if (isSwitch) await update($, running, now => ({ ...now, effort: '', title: '' }))
+  }
   await seed($, session, transcriptPath)
 }
 
+/** Shows a model just chosen (/model, a picker) before its first request. Not each time: a fallback answering stays shown. */
+const followModel = async ($: EngineInterface): Promise<void> => {
+  const model = await $.session.model()
+  const isSwitch = known.model !== '' && model !== '' && model !== known.model
+  known.model = model
+  if (isSwitch) await update($, running, now => ({ ...now, model }))
+}
+
+/** What the auto-compact point was last asked for. */
+const asked = { session: '', model: '', window: 0, tokens: 0 }
+
+/**
+ * Asks Claude Code where it compacts the conversation by itself: at each start, for a new model, and when the context moved by 5 % of its
+ * window or `isFresh` says so, since the answer has the whole context estimated (on this computer). 0 when that is off,
+ * or this version doesn't tell.
+ */
+const followCompaction = async ($: EngineInterface, isFresh = false): Promise<number> => {
+  const [{ context }, session, model] = await Promise.all([$.session.usage(), $.session.id(), $.session.model().catch(() => '')])
+  const { tokens, window } = context
+  if (tokens === undefined) return read($, compactAt) // nothing to compact yet
+  const isKnown = asked.session === session && asked.model === model && asked.window === window && Math.abs(tokens - asked.tokens) < window * 0.05
+  if (isKnown && !isFresh) return read($, compactAt)
+  const last = { ...asked }
+  Object.assign(asked, { session, model, window, tokens }) // before the answer: a check meanwhile doesn't ask as well
+  const answer = await $.session.usage({ breakdown: 'summary' }).catch(() => undefined)
+  if (answer === undefined) {
+    Object.assign(asked, last) // not answered: the last point stands, and the next check asks again
+    return read($, compactAt)
+  }
+  const breakdown = answer.context.breakdown
+  const point = breakdown?.isAutoCompactEnabled === true ? count(breakdown.autoCompactThreshold) : 0
+  if ((await read($, compactAt)) !== point) await update($, compactAt, () => point)
+  return point
+}
+
+/**
+ * One look at git at a time: in a slow repository they would pile up. One asked for meanwhile follows it. One that takes
+ * longer than GIT_PATIENCE is given up: the next takes its `turn`, and its late answer is not used.
+ */
+const gitCheck = { since: 0, isWanted: false, turn: 0 }
+const GIT_PATIENCE = 2 * 60_000
+
 /** Asks git about the session's folder, while the branch is shown: the branch, and whether anything is uncommitted. */
-const refreshRepo = async ($: EngineInterface, folder: string): Promise<void> => {
-  if (folder === '' || !(await read($, layout)).some(item => item.id === 'branch' && item.on)) return
+const refreshRepo = async ($: EngineInterface, startFolder: string): Promise<void> => {
+  if (!(await read($, layout)).some(item => item.id === 'branch' && item.on)) return
+  const now = await $.clock.now()
+  gitCheck.isWanted = true
+  if (gitCheck.since > 0 && now - gitCheck.since < GIT_PATIENCE) return
+  const turn = ++gitCheck.turn
+  gitCheck.since = now
+  try {
+    while (gitCheck.isWanted && gitCheck.turn === turn) {
+      gitCheck.isWanted = false
+      const seen = await lookAtRepo($, startFolder)
+      if (seen !== undefined && gitCheck.turn === turn) await update($, repo, () => seen)
+    }
+  } finally {
+    if (gitCheck.turn === turn) gitCheck.since = 0
+  }
+}
+
+const lookAtRepo = async ($: EngineInterface, startFolder: string): Promise<Repo | undefined> => {
   let next: Repo = { known: true, isRepo: false, label: '', dirty: false }
   try {
+    // Where the session is now: /cd and a worktree move it.
+    const folder = await $.session.root().catch(() => startFolder)
+    if (folder === '') return undefined
     const copy = await $.vcs.detect({ path: folder })
     if (copy !== null) {
       const status = await $.vcs.status({ path: copy.root }).catch(() => undefined)
       next = {
         known: true,
         isRepo: true,
-        label: copy.branch ?? (copy.revision ?? '').slice(0, 7),
+        label: clean(copy.branch ?? (copy.revision ?? '').slice(0, 7)),
         dirty: status?.changes !== undefined && status.changes.length > 0,
       }
     }
   } catch {
     // Not asked (no disk, an untrusted folder): shown as no repository.
   }
-  await update($, repo, () => next)
+  return next
 }
 
 /** Windows' own PowerShell as WSL sees it: a session's PATH may be without the Windows folders. */
@@ -834,7 +1085,9 @@ const playSound = async ($: EngineInterface, name: 'warning' | 'reset'): Promise
     if (path.exitCode !== 0) throw new Error(path.stderr.trim() || 'wslpath failed')
     file = path.stdout.trim()
   }
-  const play = `$ErrorActionPreference = 'Stop'; (New-Object Media.SoundPlayer '${file.replaceAll("'", "''")}').PlaySync()`
+  // PowerShell ends a '…' text at a curly quote as well: each one in the path is doubled.
+  const quoted = file.replace(/['‘’‚‛]/g, '$&$&')
+  const play = `$ErrorActionPreference = 'Stop'; (New-Object Media.SoundPlayer '${quoted}').PlaySync()`
   const program = platform === 'wsl' ? WSL_POWERSHELL : 'powershell.exe'
   const { exitCode, stderr } = await $.process.run([program, '-NoProfile', '-NonInteractive', '-Command', play])
   if (exitCode !== 0) throw new Error(stderr.trim().slice(0, 200) || `PowerShell ended with ${exitCode}`)
@@ -876,10 +1129,11 @@ const watchResets = async ($: EngineInterface, isOn: boolean): Promise<void> => 
   for (const [kind, name] of [['five_hour', '5-hour'], ['seven_day', '7-day']] as const) {
     const at = resetTime(windowOf(usage.rateLimits, kind))
     const seen = resets.get(kind)
-    const isDue = seen !== undefined && !seen.isDone && now >= seen.at
+    const isSame = seen !== undefined && Math.abs(seen.at - at) < SAME_WINDOW // its time may have moved by a moment
+    const isDue = seen !== undefined && !seen.isDone && now >= (isSame ? at : seen.at)
     const seenAt = seen?.at ?? 0
     if (isDue) await $.ui.toast(`Your ${name} limit has reset. Full budget again.`)
-    if (Number.isFinite(at) && (seen === undefined || seen.at !== at)) resets.set(kind, { at, isDone: now >= at })
+    if (Number.isFinite(at) && (seen === undefined || seen.at !== at)) resets.set(kind, { at, isDone: isSame ? seen.isDone || isDue : now >= at })
     else if (isDue && seen !== undefined) seen.isDone = true
     // Every open session shows the toast; one of them plays the sound.
     if (isDue && (await isSoundOn($)) && (await claimWindow($, `chime-${kind}`, seenAt))) isHeard = true
@@ -913,7 +1167,8 @@ const claimWindow = async ($: EngineInterface, kind: string, at: number): Promis
 }
 
 /**
- * A toast when the 5h usage, the 7d usage or the context reaches the red threshold: once per window over all sessions,
+ * A toast when the 5h or the 7d usage reaches the red threshold, or the context nears auto-compact (that threshold, with
+ * auto-compact off): once per window over all sessions,
  * and once per session's context until it was emptied. What was warned of is noted before anything is awaited, so two
  * checks at once show one toast.
  */
@@ -938,19 +1193,55 @@ const watchLimits = async ($: EngineInterface, s: Settings): Promise<void> => {
     warned.windows.set(kind, at)
     if (!(await claimWindow($, kind, at))) continue
     const pace = kind === 'five_hour' ? paceOf(limit, now, s) : undefined
-    const next = pace?.word === 'limit in' ? `At this rate you reach the limit in ${pace.value}.` : `It resets in ${untilReset(limit, now)}.`
+    const next = pace?.word === 'limit in' && percent < 100 ? `At this rate you reach the limit in ${pace.value}.` : `It resets in ${untilReset(limit, now)}.`
     const text = percent >= 100 ? `You reached your ${name} limit.` : `Your ${name} usage is at ${percent}%.`
     await $.ui.toast(`${text} ${next}`, { timeoutMs: WARNING_MS })
     isWarned = true
   }
-  const context = usage.context.percent ?? 0
-  if (context >= s.alertAt && warned.context !== session) {
+  const context = contextState(usage.context, await read($, compactAt), s)
+  if (context.isDue && warned.context !== session) {
     warned.context = session
-    await $.ui.toast(`The context is at ${context}%. Finish this task or start a new chat soon.`, { timeoutMs: WARNING_MS })
-    isWarned = true
-  } else if (context < s.alertAt - REFILLED && warned.context === session) warned.context = ''
+    const point = await followCompaction($, true) // auto-compact may have been turned on or off since
+    if (contextState(usage.context, point, s).isDue) {
+      const until = point > 0 ? ` and Claude Code compacts it at about ${Math.round((point / usage.context.window) * 100)}%` : ''
+      await $.ui.toast(`The context is at ${usage.context.percent ?? 0}%${until}. Finish this task or start a new chat soon.`, { timeoutMs: WARNING_MS })
+      isWarned = true
+    } else warned.context = ''
+  } else if (context.isRefilled && warned.context === session) warned.context = ''
   if (isWarned) chime($, 'warning') // one for all of them
 }
+
+/** The checks a new measurement calls for: where auto-compact comes, for the context's color, and the warnings. */
+const watch = async ($: EngineInterface, s: Settings): Promise<void> => {
+  if (await isShown($)) await followCompaction($).catch(() => undefined)
+  await watchLimits($, s)
+}
+
+/**
+ * Applies a change to the bar and saves it. It is made to the layout saved last, not to the one this session has: another
+ * session's change stays. Tells the layouts before and after it, and whether the change made a difference.
+ */
+const saveLayout = async ($: EngineInterface, how: (list: Layout) => Layout): Promise<{ before: Layout; after: Layout; isChanged: boolean }> => {
+  for (let tries = 0; ; tries++) {
+    const held = await $.store.get('layout', { isVersioned: true }).catch(() => undefined)
+    const before = Array.isArray(held?.value) ? layoutOf(held.value) : await read($, layout)
+    const next = how(before)
+    const isChanged = !isSameBar(before, next)
+    if (isChanged) {
+      try {
+        const { isSet } = await $.store.set('layout', next, { ifVersion: held?.version ?? 0 })
+        if (!isSet && tries < 5) continue // another session saved in between: again, on top of its change
+        if (!isSet) throw new Error('another session keeps changing it')
+      } catch (error) {
+        await $.ui.toast(clean(`The bar could not be saved, so this change is for this session only: ${reasonOf(error)}`), { timeoutMs: WARNING_MS })
+      }
+    }
+    await update($, layout, () => next)
+    return { before, after: next, isChanged }
+  }
+}
+
+const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 /** What a drawing site gives the items: the cells across, and whether their labels take clicks. */
 type SceneOptions = { readonly columns: number; readonly isClickable: boolean }
@@ -981,15 +1272,20 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
   const ctx = usage.context.percent
   const five = windowOf(usage.rateLimits, 'five_hour')
   const seven = windowOf(usage.rateLimits, 'seven_day')
-  const fivePct = five === undefined ? undefined : Math.round(five.percentUsed)
-  const sevenPct = seven === undefined ? undefined : Math.round(seven.percentUsed)
-  const reset = untilReset(five, now)
+  const isFiveOver = isOver(five, now)
+  const isSevenOver = isOver(seven, now)
+  const fivePct = five === undefined || isFiveOver ? undefined : Math.round(five.percentUsed)
+  const sevenPct = seven === undefined || isSevenOver ? undefined : Math.round(seven.percentUsed)
+  const reset = isFiveOver ? null : untilReset(five, now)
+  const point = await read($, compactAt)
+  const ctxTint = contextState(usage.context, point, settings).tint
   const pace = paceOf(five, now, settings)
 
   const here = await read($, repo)
   // The model before the first request: the session's, as /model sets it.
   const kept_ = await read($, running)
-  const now_: Running = kept_.model !== '' ? kept_ : { ...kept_, model: await $.session.model().catch(() => '') }
+  const model = kept_.model !== '' ? kept_.model : await $.session.model().catch(() => '')
+  const now_: Running = { model: clean(model), effort: clean(kept_.effort), title: clean(kept_.title) }
   // Outside a git repository the branch item leaves the bar (the ⚙ pane still lists it).
   const onBar = shown.filter(id => id !== 'branch' || !(here.known && !here.isRepo))
   const figures: Figures = {
@@ -1012,7 +1308,7 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       removed: `−${used.removed}`,
       files: `${used.files.length} ${used.files.length === 1 ? 'file' : 'files'}`,
     },
-    branch: branchOf(here),
+    branch: { ...branchOf(here), label: cut(branchOf(here).label, BRANCH_CELLS) },
     clock: clockOf(now),
     last: used.lastTurnMs === null ? '—' : duration(used.lastTurnMs),
     cost: usage.cost === undefined ? '—' : money(usage.cost.usd),
@@ -1023,15 +1319,25 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
     effort: now_.effort === '' ? '—' : now_.effort,
     title: titleOf(now_.title),
   }
-  /** What a click on an item says, in words. */
-  const detailsOf = async (id: ItemId): Promise<string[]> => {
+  /** What a click on an item says, in words: fit to draw, whatever a file, an agent or a server is called. */
+  const detailsOf = (id: ItemId): string[] => wordsOf(id).map(clean)
+  const wordsOf = (id: ItemId): string[] => {
     const at = (limit: typeof five) => {
       const time = resetTime(limit)
       if (!Number.isFinite(time)) return ''
       const date = new Date(time)
       const sameDay = new Date(time).toDateString() === new Date(now).toDateString()
-      const when = sameDay ? clockOf(time) : `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][date.getDay()]} ${clockOf(time)}`
-      return time < now ? `; reset at ${when}` : `; resets at ${when}, in ${untilReset(limit, now)}`
+      const when = sameDay ? clockOf(time) : `${DAYS[date.getDay()]} ${clockOf(time)}`
+      return `; resets at ${when}, in ${untilReset(limit, now)}`
+    }
+    /** A window that has reset: its last reading, and why the bar shows a dash. */
+    const over = (name: string, limit: typeof five) => {
+      const time = new Date(resetTime(limit))
+      const day = time.toDateString() === new Date(now).toDateString() ? '' : `${DAYS[time.getDay()]} `
+      return [
+        `Your ${name} limit reset at ${day}${clockOf(time.getTime())}; it was at ${Math.round(limit?.percentUsed ?? 0)}%.`,
+        'Claude’s next answer brings the new window’s figures.',
+      ]
     }
     /** Why a limit shows a dash. The windows come with Claude's answers, and only on a subscription. */
     const noLimit = (name: string) =>
@@ -1045,7 +1351,6 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
     const noPace = () => {
       const time = resetTime(five)
       if (!Number.isFinite(time)) return 'No reset time was reported, so the pace can’t be told.'
-      if (time < now) return 'This window is over: Claude’s next answer brings the new one.'
       return `Too early to tell the pace: it shows ${PACE_AFTER} minutes into the 5-hour window.`
     }
     switch (id) {
@@ -1054,7 +1359,9 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
         return [
           `Context ${figures.ctx} of the ${figures.window || '—'} window` +
             (usage.context.tokens === undefined ? '.' : ` (${withCommas(usage.context.tokens)} tokens).`),
-          'Claude Code compacts the conversation before the window is full.',
+          point > 0
+            ? `Claude Code compacts the conversation at about ${compact(point)} tokens (${Math.round((point / usage.context.window) * 100)}%).`
+            : 'Claude Code compacts the conversation before the window is full.',
         ]
       case 'tokens':
         return [
@@ -1064,6 +1371,7 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       case 'five':
       case 'fiveReset':
       case 'pace': {
+        if (isFiveOver) return over('5-hour', five)
         if (fivePct === undefined) return noLimit('5-hour')
         const rate =
           pace.word === 'limit in'
@@ -1077,6 +1385,7 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       }
       case 'seven':
       case 'sevenReset':
+        if (isSevenOver) return over('7-day', seven)
         return sevenPct === undefined ? noLimit('7-day') : [`7-day limit ${sevenPct}% used${at(seven)}.`]
       case 'cost':
         return usage.cost === undefined
@@ -1091,17 +1400,17 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
         const working = agents.filter(agent => isAtWork(agent.status))
         return working.length === 0
           ? ['No subagents running.']
-          : working.slice(0, 5).map(agent => `${agent.type}: ${agent.description} (${agent.status})`)
+          : working.slice(0, 5).map(agent => `${nameOf(agent.type)}: ${textOf(agent.description)} (${agent.status})`)
       }
       case 'mcp':
         return live.length === 0
           ? ['No MCP servers set up (disabled ones aside).']
-          : [live.map(server => `${server.name}: ${server.state === 'needs-auth' ? 'needs sign-in' : server.state}`).join(' · ')]
+          : [live.map(server => `${nameOf(server.name)}: ${server.state === 'needs-auth' ? 'needs sign-in' : server.state}`).join(' · ')]
       case 'tools': {
         const top = Object.entries(used.tools)
           .sort((a, b) => b[1] - a[1])
           .slice(0, 6)
-          .map(([name, n]) => `${name} ${n}`)
+          .map(([name, n]) => `${nameOf(name)} ${n}`)
         return figures.tools === 0
           ? ['No tool calls yet.']
           : [`${figures.tools} tool calls this session, subagents included.`, `Most used: ${top.join(' · ')}.`]
@@ -1113,15 +1422,14 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       case 'prompts':
         return [`${figures.prompts} ${promptsWord(figures.prompts)} you sent; not commands, tool results or answers to Claude’s questions.`]
       case 'edits': {
-        const names = used.files.slice(-5).map(file => file.split('/').pop() ?? file)
+        const names = used.files.slice(-5).map(file => nameOf(file.split(/[\\/]/).pop() ?? file))
         return [
           `Claude’s edits: ${figures.edits.added} ${figures.edits.removed} lines in ${figures.edits.files}.`,
           ...(names.length === 0 ? [] : [`Latest: ${names.join(', ')}.`]),
         ]
       }
       case 'branch': {
-        const r = await read($, repo)
-        return [!r.isRepo ? 'This folder is not in a git repository.' : `Branch ${r.label}${r.dirty ? ', with uncommitted changes' : ', nothing uncommitted'}.`]
+        return [!here.isRepo ? 'This folder is not in a git repository.' : `Branch ${textOf(here.label)}${here.dirty ? ', with uncommitted changes' : ', nothing uncommitted'}.`]
       }
       case 'clock':
         return [new Date(now).toDateString()]
@@ -1132,7 +1440,7 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       case 'effort':
         return [figures.effort === '—' ? 'No request yet: the effort shows once Claude answers.' : `Effort ${figures.effort} on the last request.`]
       case 'title':
-        return [now_.title === '' ? 'This session has no name yet.' : `This session is named “${now_.title}”.`]
+        return [now_.title === '' ? 'This session has no name yet.' : `This session is named “${textOf(now_.title)}”.`]
     }
   }
 
@@ -1179,10 +1487,10 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
   /** Each item's parts in order: its label (where a click opens its details), pictures, figures. */
   const parts: Record<ItemId, () => (JSX.Element | string)[]> = {
     ctx: () => [
-      picture(pie(ctx, color(ctx)), `Context ${ctx ?? 0}% used`, 15, 15, pieGlyph(ctx), color(ctx)),
+      picture(pie(ctx, ctxTint), `Context ${ctx ?? 0}% used`, 15, 15, pieGlyph(ctx), ctxTint),
       sp,
       ...(d.ctxWord ? [tap('ctx', 'ctx'), sp] : []),
-      <Text bold tabular color={color(ctx).text}>{figures.ctx}</Text>,
+      <Text bold tabular color={ctxTint.text}>{figures.ctx}</Text>,
     ],
     tokens: () => [tap('tokens', '↑'), sp, <Text bold tabular>{count(used.input)}</Text>, sp, <Text dimColor>↓</Text>, sp, <Text bold tabular>{count(used.output)}</Text>],
     five: () =>
@@ -1274,6 +1582,12 @@ export const register: Register = (on, options) => {
   const settings = settingsOf(options)
   /** The session's folder, for git. */
   let folder = ''
+  /**
+   * How long Claude's questions waited for the person this turn. An app's turn length has that in it; the terminal
+   * leaves it out by itself.
+   */
+  let waited = 0
+  let isTerminal = false
   /** This copy's version, from its plugin.json, for the ⚙ pane's header. */
   let version = ''
   /** The bar's last width in cells, for the ⚙ pane's "fits on one row". 0 before it is drawn. */
@@ -1282,6 +1596,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     folder = e.cwd
+    isTerminal = e.isInteractive
     version = await $.fs
       .read(`${$.plugin.root}/.claude-plugin/plugin.json`)
       .then(text => String((JSON.parse(text) as { version?: unknown }).version ?? ''))
@@ -1289,24 +1604,30 @@ export const register: Register = (on, options) => {
     // The ⚙ pane's choice, kept across sessions.
     const stored = await $.store.get('layout').catch(() => undefined)
     await update($, layout, () => layoutOf(stored))
+    // An Undo or a question left open by the last load, whose timer is gone.
+    await update($, undo, () => null)
+    await update($, confirm, () => false)
     // The countdowns and the clock move while the session is idle: redraw every 15 seconds. Git once a minute.
     $.clock.every(15_000, () => {
       void update($, tick, n => n + 1)
       void followSession($).catch(() => undefined)
       void followTitle($).catch(() => undefined)
+      void followModel($).catch(() => undefined)
       void watchResets($, settings.resetAlerts).catch(() => undefined)
-      void watchLimits($, settings).catch(() => undefined)
+      void watch($, settings).catch(() => undefined)
     })
+    await followModel($).catch(() => undefined)
     await watchResets($, settings.resetAlerts).catch(() => undefined)
-    await watchLimits($, settings).catch(() => undefined)
+    await watch($, settings).catch(() => undefined)
     $.clock.every(60_000, () => {
-      void refreshRepo($, folder)
+      void isShown($).then(isSeen => (isSeen ? refreshRepo($, folder) : undefined))
     })
-    await refreshRepo($, folder)
+    void refreshRepo($, folder) // not awaited: the first prompt doesn't wait for git
     // The mod loaded into a session (a new one, a resumed one, or a reload of an
     // earlier version): its totals so far come from the transcript.
     const [session, { transcriptPath }] = await Promise.all([$.session.id(), $.session.info()])
-    await seed($, session, transcriptPath)
+    known.session = session
+    await seed($, session, transcriptPath).catch(() => undefined) // the 15-second check tries again
     await titleFromTranscript($, transcriptPath).catch(() => undefined)
     return result
   })
@@ -1315,9 +1636,15 @@ export const register: Register = (on, options) => {
   on('classic.SessionStart', async ($, e, next) => {
     const result = await next(e)
     folder = e.cwd
-    const title = e.session_title ?? ''
-    await update($, running, () => ({ model: e.model ?? '', effort: '', title })).catch(() => undefined)
-    await seed($, e.session_id, e.transcript_path)
+    const now = await $.clock.now()
+    if (known.session !== e.session_id) Object.assign(known, { session: e.session_id, leaving: known.session, leavingUntil: now + 60_000 })
+    // A compaction goes on with the same chat: what the event doesn't name stays.
+    await update($, running, now => {
+      const kept = e.source === 'compact' ? now : { model: '', effort: '', title: '' }
+      return { model: e.model ?? kept.model, effort: kept.effort, title: e.session_title ?? kept.title }
+    }).catch(() => undefined)
+    await seed($, e.session_id, e.transcript_path).catch(() => undefined) // the 15-second check tries again
+    void refreshRepo($, folder)
     return result
   }).catch(($, e, next) => next(e)) // it only counts: a failure never blocks the start
 
@@ -1325,12 +1652,13 @@ export const register: Register = (on, options) => {
   on('session.measure', async ($, e, next) => {
     await followSession($).catch(() => undefined)
     await update($, tick, n => n + 1)
-    await watchLimits($, settings).catch(() => undefined)
+    await watch($, settings).catch(() => undefined)
     return next(e)
   })
 
   // Every turn's tokens, the main loop's and subagents', added to the session's.
   on('turn.complete', async ($, e, next) => {
+    live.count++
     const used = e.usage
     if (used !== undefined) {
       await update($, tokens, (t): Tally => ({
@@ -1341,7 +1669,9 @@ export const register: Register = (on, options) => {
     }
     // The main loop's turn (a subagent's run is inside one): Claude's working time and the last turn.
     if (e.agentId === undefined) {
-      await update($, tokens, (t): Tally => ({ ...t, workedMs: t.workedMs + e.durationMs, lastTurnMs: e.durationMs }))
+      const worked = Math.max(0, e.durationMs - (isTerminal ? 0 : waited))
+      waited = 0
+      await update($, tokens, (t): Tally => ({ ...t, workedMs: t.workedMs + worked, lastTurnMs: worked }))
       void refreshRepo($, folder)
       void followTitle($).catch(() => undefined) // a name is often given after the first turn
     } else {
@@ -1353,16 +1683,21 @@ export const register: Register = (on, options) => {
   // An agent started: the running count moves.
   on('turn.start', async ($, e, next) => {
     if (e.agentId !== undefined) await update($, tick, n => n + 1)
-    else await followSession($).catch(() => undefined) // a turn of the main loop: still the same session?
+    else {
+      waited = 0
+      await followSession($).catch(() => undefined) // a turn of the main loop: still the same session?
+    }
     return next(e)
   })
 
-  // Each tool call Claude makes (a subagent's too), and each edit's lines and file.
+  // Each tool call Claude makes (a subagent's too; one refused as well, as the transcript counts them), and each edit's
+  // lines and file.
   on('tool.call', async ($, e, next) => {
+    const from = e.tool === 'AskUserQuestion' ? await $.clock.now() : 0
     const result = await next(e)
-    if (result.deny === undefined) {
-      await update($, tokens, (t): Tally => ({ ...t, tools: { ...t.tools, [e.tool]: (t.tools[e.tool] ?? 0) + 1 } })).catch(() => undefined)
-    }
+    if (from > 0) waited += (await $.clock.now()) - from
+    live.count++
+    await update($, tokens, (t): Tally => ({ ...t, tools: withCall(t.tools, e.tool) })).catch(() => undefined)
     if (result.result !== undefined && result.isError !== true) {
       const changes = changesOf(result.result, countedLive)
       // Only counts: whatever happens here, the call has run.
@@ -1374,10 +1709,13 @@ export const register: Register = (on, options) => {
   // A prompt the person sent (typed in the terminal or the panel, or from the phone): not a command, a hidden
   // prompt, a notification or another session's message. Counted once it entered.
   on('prompt.submit', async ($, e, next) => {
+    // Before it enters, so that after a /clear hidden from this mod it counts for the new chat, once.
+    await followSession($).catch(() => undefined)
     const result = await next(e)
     const isPerson = e.origin.kind === 'composer' || e.origin.kind === 'sdk' || e.origin.kind === 'bridge'
     if (isPerson && e.command === undefined && e.isMeta !== true && !('drop' in result)) {
       // Only counts: whatever happens here, the prompt has gone through.
+      live.count++
       await update($, tokens, (t): Tally => ({ ...t, prompts: t.prompts + 1 })).catch(() => undefined)
     }
     return result
@@ -1419,6 +1757,7 @@ export const register: Register = (on, options) => {
           // Opened while an item's details show: that item comes selected.
           const open = await read($, details)
           if (open !== '' && shown.includes(open as ItemId)) await update($, selected, () => open)
+          await update($, confirm, () => false) // asked before the pane was closed
           await $.ui.open({ id: PANE, title: 'usage-bar' })
         }}
       />
@@ -1437,7 +1776,7 @@ export const register: Register = (on, options) => {
      * prompt: the row, and the item just clicked, stay where they were, ready for the click that closes it.
      */
     const open = (await read($, details)) as ItemId | ''
-    const said = open !== '' && shown.includes(open) ? await detailsOf(open) : undefined
+    const said = open !== '' && shown.includes(open) ? detailsOf(open) : undefined
     const panel =
       said === undefined
         ? []
@@ -1466,21 +1805,27 @@ export const register: Register = (on, options) => {
     const { Box, Text, Button, Link } = $.ui.resolve(e)
     const items = await read($, layout)
     const shown = items.filter(item => item.on).map(item => item.id)
-    const change = async (how: (list: Layout) => Layout): Promise<void> => {
-      await update($, layout, how)
-      await $.store.set('layout', await read($, layout))
-      await refreshRepo($, folder) // the branch may have just been added
-      await followTitle($).catch(() => undefined) // and the session's name
+    /** What an item just added may need. Not awaited: git can be slow, the pane isn't. */
+    const look = (): void => {
+      void refreshRepo($, folder)
+      void followTitle($).catch(() => undefined)
     }
-    /** A change Undo can take back for a few seconds: ✕, a preset, Reset. */
+    /** A plain change. It ends the offer to undo an earlier one, which would take this one back as well. */
+    const change = async (how: (list: Layout) => Layout): Promise<void> => {
+      await saveLayout($, how)
+      await update($, undo, () => null)
+      look()
+    }
+    /** A change Undo can take back for a few seconds: ✕, a preset, Reset. One that changes nothing keeps the last offer. */
     const changeWithUndo = async (how: (list: Layout) => Layout, label: string): Promise<void> => {
-      const before = await read($, layout)
+      const { before, after, isChanged } = await saveLayout($, how)
+      if (!isChanged) return
       const id = await $.clock.now()
-      await change(how)
-      await update($, undo, () => ({ layout: before, label, id }))
+      await update($, undo, () => ({ layout: before, after, label, id }))
       $.clock.after(UNDO_MS, () => {
         void update($, undo, now => (now?.id === id ? null : now))
       })
+      look()
     }
     // The items as the bar draws them now, for the rows' samples, and whether they fit the bar's width.
     const scene = await sceneOf($, e, settings, { columns: barColumns, isClickable: false })
@@ -1502,10 +1847,9 @@ export const register: Register = (on, options) => {
     const isLoud = await read($, sound)
     /** The warning's sound, to try it; says why when there is none to hear. */
     const trySound = async (): Promise<void> => {
-      const { platform } = await $.session.info()
       const problem = await playSound($, 'warning').then(
-        () => (platform === 'linux' ? 'Claude Code has no sound on Linux.' : ''),
-        (reason: unknown) => `The sound could not play: ${reason instanceof Error ? reason.message : String(reason)}`,
+        async () => ((await $.session.info()).platform === 'linux' ? 'Claude Code has no sound on Linux.' : ''),
+        (error: unknown) => clean(`The sound could not play: ${reasonOf(error)}`),
       )
       if (problem !== '') await $.ui.toast(problem, { timeoutMs: WARNING_MS })
     }
@@ -1525,7 +1869,8 @@ export const register: Register = (on, options) => {
         dimColor={!can}
         {...key(hotkey)}
         onPress={async () => {
-          if (can) await change(list => how(list, picked as ItemId))
+          // Another session may have taken it off the bar since.
+          if (can) await change(list => (list.some(item => item.id === picked && item.on) ? how(list, picked as ItemId) : list))
         }}
       />
     )
@@ -1646,12 +1991,14 @@ export const register: Register = (on, options) => {
       ) : (
         <Button key={`add-${id}`} label={`+ ${ITEM_NAMES[id]}`} onPress={() => change(list => added(list, id))} />
       )
+    /** The narrow row drops the 7d reset first; its item stays in the list. */
+    const isResetHidden = shown.includes('sevenReset') && !scene.d.sevenReset
     const fits =
       barColumns > 0 && shown.length > 0
         ? scene.rows.length <= 1
-          ? 'Fits on one row in your panel.'
+          ? `Fits on one row in your panel${isResetHidden ? ', with the 7-day reset left out to make room' : ''}.`
           : `Wraps to ${scene.rows.length} rows in your panel; the first ends at ${ITEM_NAMES[scene.rows[0]?.at(-1) ?? shown[0]!]}. ` +
-            'Remove an item or pick a shorter preset.'
+            `${isResetHidden ? 'The 7-day reset is left out to make room. ' : ''}Remove an item or pick a shorter preset.`
         : ''
 
     return (
@@ -1696,8 +2043,10 @@ export const register: Register = (on, options) => {
                     label="Undo"
                     {...key('z')}
                     onPress={async () => {
-                      await change(() => last.layout)
-                      await update($, undo, () => null)
+                      // Not over a change another session saved since.
+                      let isMine = true
+                      await change(list => ((isMine = isSameBar(list, last.after)) ? last.layout : list))
+                      if (!isMine) await $.ui.toast('Another session changed the bar meanwhile, so nothing was undone.')
                     }}
                   />
                 </Box>,
@@ -1752,7 +2101,7 @@ export const register: Register = (on, options) => {
           <Text bold>Warnings</Text>
           <Box flexDirection="row" columnGap={2} rowGap={1} alignItems="center" flexWrap="wrap" marginTop={1}>
             <Text dimColor>
-              {isWarning ? 'On: a' : 'Off: no'} message at {settings.alertAt}% of a limit or the context
+              {isWarning ? 'On: a' : 'Off: no'} message at {settings.alertAt}% of a limit or near auto-compact
             </Text>
             <Button
               key="warnings"
@@ -1765,7 +2114,7 @@ export const register: Register = (on, options) => {
                 if (isWarning) return
                 // A sample, so the person sees where a warning shows; then a real one, if it is due already. It doesn't
                 // say “on”: it may still show once the switch is off again.
-                const sample = `Sample: a warning shows here when your 5-hour limit, 7-day limit or context reaches ${settings.alertAt}%.`
+                const sample = `Sample: a warning shows here when your 5-hour or 7-day limit reaches ${settings.alertAt}%, or the context nears auto-compact.`
                 await $.ui.toast(sample, { timeoutMs: WARNING_MS })
                 await watchLimits($, settings)
               }}

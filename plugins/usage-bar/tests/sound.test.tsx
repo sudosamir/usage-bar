@@ -35,7 +35,7 @@ const started = async (
     const argv = [...(e as { argv: readonly string[] }).argv]
     if (!/wslpath|powershell/.test(argv[0] ?? '')) return { value: { exitCode: 1, stdout: '', stderr: '' } } as never
     runs.push(argv)
-    if (argv[0] === 'wslpath') return { value: { exitCode: 0, stdout: `\\\\wsl\\it's\\${nameOf(argv[2] ?? '')}.wav\n`, stderr: '' } } as never
+    if (argv[0] === 'wslpath') return { value: { exitCode: 0, stdout: `\\\\wsl\\it's O’B‘‚‛\\${nameOf(argv[2] ?? '')}.wav\n`, stderr: '' } } as never
     heard.push(nameOf(argv.at(-1) ?? ''))
     return { value: { exitCode, stdout: '', stderr: exitCode === 0 ? '' : 'no device' } } as never
   })
@@ -164,7 +164,7 @@ const tried = async (args: Parameters<TestBody>, setup: { platform: string; exit
 test('WSL: Windows plays it, by its Windows path', async ($, on) => {
   const { runs } = await tried([$, on], { platform: 'wsl' })
   expect(runs.map(argv => argv[0])).toEqual(['wslpath', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'])
-  expect(runs[1]?.at(-1)).toContain("'\\\\wsl\\it''s\\warning.wav'")
+  expect(runs[1]?.at(-1)).toContain("'\\\\wsl\\it''s O’’B‘‘‚‚‛‛\\warning.wav'")
 })
 
 test('Windows: PowerShell plays it, with no path to translate', async ($, on) => {

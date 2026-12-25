@@ -95,6 +95,7 @@ export const filesAre = (on: On, files: Record<string, string>) => {
     const from = e.offset ?? 0
     return { value: text.slice(from, e.length === undefined ? undefined : from + e.length) }
   })
+  on('fs.exists', (_, e) => ({ value: files[e.path] !== undefined }))
   on('fs.stat', (_, e) => {
     const text = files[e.path]
     if (text === undefined) throw new Error(`ENOENT: no such file, stat '${e.path}'`)
@@ -225,6 +226,7 @@ export const startShowing = async (
   on('turn.complete', () => ({ text: 'ok' }))
   beneath?.()
   await $.session.start(START)
+  for (let i = 0; i < 5; i++) await clock.advance(0) // git is asked at the start, but not waited for
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 300 } })
   return { ui, clock, store }
 }

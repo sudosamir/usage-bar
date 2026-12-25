@@ -11,7 +11,7 @@ export type Tally = {
   output: number
   /** Prompts the person sent: typed, or a suggestion taken; not commands, tool results or answers to Claude's questions. */
   prompts: number
-  /** Milliseconds Claude spent on the main loop's turns. */
+  /** Milliseconds Claude spent on the main loop's turns, without the time a reopened chat lay closed. */
   workedMs: number
   /** The main loop's last turn, in milliseconds; null before the first. */
   lastTurnMs: number | null
@@ -35,8 +35,8 @@ export type Repo = {
   dirty: boolean
 }
 
-/** The ⚙ pane's last change, for its Undo: the layout before it and what it did. */
-export type Undo = { layout: Layout; label: string; id: number }
+/** The ⚙ pane's last change, for its Undo: the layouts before and after it, and what it did. */
+export type Undo = { layout: Layout; after: Layout; label: string; id: number }
 
 /** An item the bar can show. */
 export type ItemId =
@@ -73,10 +73,12 @@ declare module 'claude-code' {
     'usage-bar': {
       /**
        * Kept under a shape tag: v0.1.0 stored tokens counted from load, without `session`; v0.2 had no prompts or
-       * working time; v0.3's first had no edits or last turn; v0.4 had prompt-cache fields and no tool counts; up to v0.8.1 no edits by shell commands. A tally of an older shape is declined and read
+       * working time; v0.3's first had no edits or last turn; v0.4 had prompt-cache fields and no tool counts; up to v0.8.1 no edits by shell commands; up to v0.9.1 idle time counted as worked. A tally of an older shape is declined and read
        * again from the transcript.
        */
       tokens: Shaped<Tally>
+      /** The token count at which Claude Code compacts by itself, for the context's color and warning; 0 for none known. */
+      compactAt: number
       /** Bumped to redraw: by each usage measurement and every 15 seconds for the countdowns and the clock. */
       tick: number
       /** The ⚙ pane's choice, loaded from `$.store` at session start. */
@@ -85,7 +87,7 @@ declare module 'claude-code' {
       repo: Repo
       /** The item selected in the ⚙ pane's "On the bar" list, which its toolbar moves or removes; '' for none. */
       selected: string
-      /** The bar item whose details show under the bar ('' for none). */
+      /** The bar item whose details show above the bar ('' for none). */
       details: string
       /** The ⚙ pane asks "Reset the bar to the default?" while this is true. */
       confirm: boolean

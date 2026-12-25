@@ -51,7 +51,8 @@ In the terminal the bar is off at first: type `/config` and turn on **Show in th
 | **12 prompts** | Prompts you sent in this session |
 | **git main\*** | Your git branch. `*` means uncommitted changes |
 
-Green is fine, yellow starts at 60%, red at 80%. **Click any item** to see its details.
+Green is fine, yellow starts at 60%, red at 80%. The context turns red shortly before Claude Code compacts the chat,
+which can be well before 80%. **Click any item** to see its details.
 
 You can add more: 7-day limit, tokens, model, effort, session time and name, Claude's working time, lines changed,
 running agents, tool calls, MCP servers and a clock.
@@ -79,7 +80,8 @@ Press **⚙** at the end of the bar to add, remove or reorder items, or pick a r
 
 </details>
 
-**Warnings** are on by default: a short message tells you when a limit or the context reaches 80%. Turn them off in **⚙**.
+**Warnings** are on by default: a short message tells you when a limit reaches 80%, and shortly before Claude Code
+compacts the chat. Turn them off in **⚙**.
 
 **Sound** is off by default: turn it on in **⚙** for a soft chime with a warning and when a limit resets. Windows and Mac only.
 
@@ -99,6 +101,7 @@ Then restart Claude Code. Your bar and settings are kept.
 
 ## Good to know
 
+- **Needs Claude Code 2.1.337 or newer.** Check yours with `claude --version`; on an older one, totals can start from 0.
 - **Private:** it reads your session files on your own computer and sends nothing anywhere.
 - **A dash (`—`)** means there is no number yet. Click it to see why. With an API key, the 5-hour and 7-day limits stay
   empty, because only Claude subscriptions have them.
