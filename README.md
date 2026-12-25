@@ -66,7 +66,7 @@ running agents, tool calls, MCP servers and a clock.
 Press **⚙** at the end of the bar to add, remove or reorder items, or pick a ready-made preset. Your choice is saved.
 
 <p align="center">
-  <img src="docs/images/pane.gif" alt="The ⚙ pane in VS Code, with the bar under it: a look through the whole pane, the presets from Minimal to Everything, a reset to the default, and an item moved to the end and back to the top; the bar follows each click">
+  <img src="docs/images/settings.gif" alt="The ⚙ pane in VS Code, with the bar under it: a click on ⚙ opens it, a look through the whole pane, the presets from Minimal to Everything, a reset to the default, and an item moved to the end and back to the top; the bar follows each click">
 </p>
 
 **Warnings** are on by default: a short message tells you when a limit reaches 80%, and shortly before Claude Code
