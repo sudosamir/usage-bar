@@ -7,6 +7,10 @@
 **Works everywhere:** Claude desktop app, VS Code and terminal.
 
 <p align="center">
+  <img src="docs/images/live.gif" alt="A new chat in VS Code: a first message is sent, and usage-bar fills in with the 5h usage, its reset, the pace, context, cost estimate, last turn and prompts">
+</p>
+
+<p align="center">
   <b>VS Code</b><br><br>
   <img src="docs/images/bar.png" alt="usage-bar above the prompt box in VS Code: 5h usage, its reset, time to the limit, context, cost estimate, last turn and prompts">
 </p>
