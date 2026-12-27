@@ -7,6 +7,8 @@ export type Tally = {
   session: string
   /** Input tokens, cache reads and cache writes included. */
   input: number
+  /** Of those, the ones read from the prompt cache. */
+  cached: number
   /** Output tokens. */
   output: number
   /** Prompts the person sent: typed, or a suggestion taken; not commands, tool results or answers to Claude's questions. */
@@ -102,7 +104,7 @@ declare module 'claude-code' {
     'usage-bar': {
       /**
        * Kept under a shape tag: v0.1.0 stored tokens counted from load, without `session`; v0.2 had no prompts or
-       * working time; v0.3's first had no edits or last turn; v0.4 had prompt-cache fields and no tool counts; up to v0.8.1 no edits by shell commands; up to v0.9.1 idle time counted as worked. A tally of an older shape is declined and read
+       * working time; v0.3's first had no edits or last turn; v0.4 had prompt-cache fields and no tool counts; up to v0.8.1 no edits by shell commands; up to v0.9.1 idle time counted as worked; up to v0.12.0 no cached tokens. A tally of an older shape is declined and read
        * again from the transcript.
        */
       tokens: Shaped<Tally>

@@ -10,6 +10,7 @@ import type { GitState, ItemId, Layout, Past, Preset, Repo, Running, Tally, Undo
 const EMPTY: Tally = {
   session: '',
   input: 0,
+  cached: 0,
   output: 0,
   prompts: 0,
   workedMs: 0,
@@ -21,7 +22,7 @@ const EMPTY: Tally = {
 }
 const tokens = atom({ plugin: 'usage-bar', key: 'tokens' } as const, EMPTY, {
   // An older shape (see the contract in ../types) is declined and read again from the transcript.
-  shape: 'tally-8',
+  shape: 'tally-9',
 })
 const selected = atom({ plugin: 'usage-bar', key: 'selected' } as const, '')
 const details = atom({ plugin: 'usage-bar', key: 'details' } as const, '')
@@ -80,7 +81,7 @@ const describe = (id: ItemId, s: Settings): string => {
     case 'ctx':
       return `How full the context window is: the share of the model's whole window (1M or 200k tokens) the conversation takes now. The pie fills as it grows. Claude Code compacts the conversation before it is full: yellow from ${COMPACT_WARN}% of the way there, red from ${COMPACT_ALERT}%. With auto-compact off: ${colors}`
     case 'tokens':
-      return 'Tokens this session, subagents included. ↑ is what Claude read: your prompts, files, tool results, and the conversation it re-reads on every call (mostly cheap cache reads). ↓ is what it wrote.'
+      return 'Tokens this session, subagents included. ↑ is what Claude read: your prompts, files, tool results, and the conversation it re-reads on every call (mostly cheap cache reads). ↓ is what it wrote. Click it on the bar to see how much of ↑ was new. After a long break the whole conversation is.'
     case 'five':
       return `Your 5-hour usage limit: how much of the current 5-hour window you have used, as a gauge and a %. ${hasYellow ? `Yellow from ${s.warnAt}%, red` : 'Red'} from ${s.alertAt}%. Click it on the bar for your last windows.`
     case 'fiveReset':
@@ -910,6 +911,17 @@ const dayAhead = (time: number, now: number): string => {
   return day.toDateString() === tomorrow.toDateString() ? 'tomorrow' : `on ${WEEKDAYS[day.getDay()]}`
 }
 
+/** The tokens in, split into what the prompt cache didn't hold and what it did: 0% or 100% only for none or all. */
+const cachedWords = ({ input, cached }: Tally): string[] => {
+  if (input === 0) return []
+  const share = Math.round((cached / input) * 100)
+  const shown = cached === 0 || cached === input ? share : Math.min(99, Math.max(1, share))
+  return [
+    `In: ${withCommas(input - cached)} new + ${withCommas(cached)} cached (${shown}%). ` +
+      'Cached is the chat so far: Claude reads it again on every call, at a much lower price.',
+  ]
+}
+
 /** The budget in words, under the line that says how much is used. */
 const weekWords = (week: Week | null, now: number): string[] => {
   if (week === null) return ['No reset time was reported, so the budget can’t be told.']
@@ -1000,7 +1012,7 @@ const isAfterIdle = (row: NonNullable<Row>, questions: ReadonlySet<unknown>): bo
 const fromTranscript = async ($: EngineInterface, transcriptPath: string): Promise<Omit<Tally, 'session'>> => {
   const { session: _none, ...zero } = EMPTY
   let totals: Omit<Tally, 'session'> = { ...zero, files: [], tools: {} }
-  const seen = new Map<string, { input: number; output: number }>()
+  const seen = new Map<string, { input: number; cached: number; output: number }>()
   // A turn of the main loop: from the row that started it to its last answer or tool result, less the idle time in it.
   let turn: { from: number; to: number; idle: number } | undefined
   /** Claude's questions to the person, by their calls' ids. */
@@ -1078,13 +1090,15 @@ const fromTranscript = async ($: EngineInterface, transcriptPath: string): Promi
     const message = row?.message
     if (row?.type !== 'assistant' || typeof message?.id !== 'string' || message.usage === undefined) return
     const used = message.usage
-    const before = seen.get(message.id) ?? { input: 0, output: 0 }
+    const before = seen.get(message.id) ?? { input: 0, cached: 0, output: 0 }
     const now = {
       input: Math.max(before.input, count(used.input_tokens) + count(used.cache_read_input_tokens) + count(used.cache_creation_input_tokens)),
+      cached: Math.max(before.cached, count(used.cache_read_input_tokens)),
       output: Math.max(before.output, count(used.output_tokens)),
     }
     seen.set(message.id, now)
     totals.input += now.input - before.input
+    totals.cached += now.cached - before.cached
     totals.output += now.output - before.output
   }
 
@@ -1681,7 +1695,7 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       case 'tokens':
         return [
           `This session: ${withCommas(used.input)} tokens in, ${withCommas(used.output)} out, subagents included.`,
-          'In counts what Claude re-read on every call, cache reads included.',
+          ...cachedWords(used),
         ]
       case 'five':
       case 'fiveReset':
@@ -2041,6 +2055,7 @@ export const register: Register = (on, options) => {
       await update($, tokens, (t): Tally => ({
         ...t,
         input: t.input + used.input_tokens + used.cache_read_input_tokens + used.cache_creation_input_tokens,
+        cached: t.cached + used.cache_read_input_tokens,
         output: t.output + used.output_tokens,
       }))
     }
