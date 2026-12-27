@@ -107,6 +107,30 @@ test('a warning kept from an earlier window doesn’t silence this one', async (
   expect(held.valueOf_('warned-five_hour')).toBe(NOW + 134 * 60_000)
 })
 
+// Two accounts, one after the other (/login): nothing names them, so a window is known by its reset time alone. Used up
+// within its first hour, account A's window resets shortly before the one account B then starts.
+for (const [name, limit, minutes, apart] of [['5-hour', five, 134, 40], ['5-hour', five, 134, 10], ['7-day', seven, 4560, 40]] as const) {
+  test(`${name}: a second account whose window resets ${apart} minutes later gets its own warning`, async ($, on) => {
+    const { toasts, usage, check, held } = await started([$, on], { rateLimits: [limit(100, minutes)] })
+    expect(toasts.splice(0)).toEqual([expect.stringMatching(`^You reached your ${name} limit`)])
+    usage.rateLimits = [limit(5, minutes + apart)]
+    await check()
+    expect(toasts).toEqual([])
+    usage.rateLimits = [limit(85, minutes + apart)]
+    await check()
+    await check()
+    expect(toasts).toEqual([expect.stringMatching(`^Your ${name} usage is at 85%`)])
+    expect(held.valueOf_(limit === five ? 'warned-five_hour' : 'warned-seven_day')).toBe(NOW + (minutes + apart) * 60_000)
+  })
+}
+
+test('a reset time that moves by two minutes is still one window: one warning', async ($, on) => {
+  const { toasts, usage, check } = await started([$, on], { rateLimits: [five(85)] })
+  usage.rateLimits = [five(86, 136)]
+  await check()
+  expect(toasts.length).toBe(1)
+})
+
 test('two sessions at the same moment: the one whose claim fails stays quiet', async ($, on) => {
   on('store.set', { key: 'warned-five_hour' }, () => ({ value: { isSet: false, version: 9 } }) as never)
   const { toasts } = await started([$, on], { rateLimits: [five(85)] })

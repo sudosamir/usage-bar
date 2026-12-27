@@ -1288,8 +1288,11 @@ const watchResets = async ($: EngineInterface, isOn: boolean): Promise<void> => 
 
 /** How long a warning stays (every app draws the plugin's name beside a toast, so its text doesn't repeat it): longer than a toast's usual 4 seconds, as it is read once. */
 const WARNING_MS = 10_000
-/** Reset times this close are one window's: the service may move one by a moment. */
-const SAME_WINDOW = 60 * 60_000
+/**
+ * Reset times closer than this are one window's: the service may move one by a moment. No wider: a second account's window
+ * can reset minutes after the first one's, and nothing but the time tells them apart.
+ */
+const SAME_WINDOW = 5 * 60_000
 /** The context warns again once it fell this many points below the threshold (a compaction, a /clear). */
 const REFILLED = 10
 /** What this load of the module has warned of: each limit's window, by its reset time, and the session whose context is full. */

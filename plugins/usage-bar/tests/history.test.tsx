@@ -71,6 +71,21 @@ test('a reset time moved by a moment is the same window; the next window is anot
   expect(held.valueOf_('history')).toEqual([{ at: RESET + 5 * HOUR, percent: 4 }, { at: RESET + 1000, percent: 30 }])
 })
 
+test('a second account whose window resets 10 or 40 minutes later has a row of its own; back on the first, both stay', async ($, on) => {
+  const { held, figures, check } = await started([$, on], {}, five(100))
+  for (const [apart, percent] of [[10, 5], [40, 64]] as const) {
+    figures.rateLimits = [five(percent, RESET + apart * 60_000)]
+    await check()
+  }
+  figures.rateLimits = [five(100)]
+  await check()
+  expect(held.valueOf_('history')).toEqual([
+    { at: RESET + 40 * 60_000, percent: 64 },
+    { at: RESET + 10 * 60_000, percent: 5 },
+    { at: RESET, percent: 100, full: NOW },
+  ])
+})
+
 test('reaching the limit keeps when; 99.6 % shows as 100 but has not reached it', async ($, on) => {
   const { held, figures, check } = await started([$, on], {}, five(99.6))
   expect(held.valueOf_('history')).toEqual([{ at: RESET, percent: 100 }])
