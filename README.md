@@ -12,7 +12,7 @@
 
 <p align="center">
   <b>VS Code</b><br><br>
-  <img src="docs/images/bar-wide.png" width="848" alt="usage-bar above the prompt box in VS Code: 5h usage, its reset, time to the limit, context, cost estimate, last turn and prompts">
+  <img src="docs/images/bar-git.png" width="848" alt="usage-bar above the prompt box in VS Code: 5h usage, its reset, time to the limit, context, cost estimate, last turn, prompts, and the git branch with its symbols">
 </p>
 
 <p align="center">
@@ -39,7 +39,7 @@ In the terminal the bar is off at first: type `/config` and turn on **Show in th
 **Sync**. Then open **Usage bar**, press **Add**, and start a new session.
 
 <p align="center">
-  <img src="docs/images/overview.png" alt="Claude Code in VS Code with usage-bar above the prompt and its ⚙ pane open beside the chat, the chat blurred">
+  <img src="docs/images/overview-limits.png" alt="Claude Code in VS Code with usage-bar above the prompt, showing the 5-hour and 7-day limits and the budget for each day, and its ⚙ pane open beside the chat, the chat blurred">
 </p>
 
 ## What it shows
