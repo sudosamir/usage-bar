@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ALL_ITEMS, BAND, gitIs, headOf, startShowing } from './kit'
+import { ALL_ITEMS, BAND, IN_2H_14M, IN_3D_4H, gitIs, headOf, startShowing } from './kit'
 
 // Whether a row really fits: each drawn row is measured here with VS Code's own font on Windows (Segoe UI), in the
 // width of `0`, as `bodyColumns` counts. Checked against two screen recordings of 2026-12-25, where the ⚙ and
@@ -10,9 +10,10 @@ import { ALL_ITEMS, BAND, gitIs, headOf, startShowing } from './kit'
 const FONT: readonly (readonly [number, string])[] = [
   [0.45, '.,:'], [0.5, 'ijl '], [0.55, 'I'], [0.65, 'ft'], [0.7, 'r'], [0.75, 'J/'], [0.8, 's*'], [0.85, 'cz'], [0.9, 'L↑↓'], [0.95, 'akvxyEF'], [1, 'eST17'],
   [1.05, 'Y02345689$'], [1.1, 'bdghnopquBPZ'], [1.15, 'CKRX'], [1.2, 'V│'], [1.25, 'A'], [1.3, 'GU+−'], [1.35, 'DH'], [1.4, 'wNOQ'], [1.55, '%'], [1.6, '↻⚙'],
-  [1.65, 'm'], [1.7, 'M'], [1.8, 'W'], [1.85, '—'],
+  [1.65, 'm'], [1.7, 'M'], [1.8, 'W'], [1.85, '—'], [0.95, '–'], [0.45, ';’'], [0.75, '-'],
   // The git symbols, measured in Edge on Windows (Segoe UI and the font it falls back to).
   [0.56, '!'], [0.83, '?'], [1, '»⇡⇣'], [1.3, '=⇕'], [1.55, '✘'],
+  [1.3, '<'], // of the budget's `<1%/day`
 ]
 const PIXELS = 7 // of one cell: `0` at 13 px
 const BESIDE = 0.55 // what VS Code adds after a clickable word, and before one that follows a figure
@@ -88,6 +89,87 @@ for (const [name, status, most] of [['a few git symbols', headOf('+1 -0') + '1 .
     }
     expect(tooWide).toEqual([])
     expect(spare).toBeLessThan(most)
+    await ui.unmount()
+  })
+}
+
+// The Limits preset with each form the budget takes: `27%/day`, `<1%/day`, `limit reached`, `—`.
+for (const [form, seven] of [['27%/day', 12], ['<1%/day', 97], ['reached', 100], ['—', undefined]] as const) {
+  test(`the Limits preset, the budget at ${form}: every row fits in VS Code, at every width of the panel`, { timeoutMs: 30_000 }, async ($, on) => {
+    const { ui } = await startShowing([$, on], ['five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'budget'], undefined, undefined, {
+      usage: { rateLimits: [{ kind: 'five_hour', percentUsed: 38, resetsAt: IN_2H_14M }, ...(seven === undefined ? [] : [{ kind: 'seven_day', percentUsed: seven, resetsAt: IN_3D_4H }])] },
+    })
+    expect((await ui.find({ type: 'Box', key: 'budget' }))?.text).toMatch(form)
+    const tooWide: string[] = []
+    let spare = Infinity
+    for (let bodyColumns = 170; bodyColumns >= 40; bodyColumns--) {
+      await ui.redraw({ ...BAND.props, bodyColumns })
+      const rows = rowsOf((await ui.drawn()) as Node)
+      if ((await ui.find({ type: 'Box', key: 'budget' })) === undefined) tooWide.push(`${bodyColumns}: no budget`)
+      rows.forEach((row, i) => {
+        const width = widthOf(row)
+        if (rows.length === 1) spare = Math.min(spare, bodyColumns - width)
+        if (width > bodyColumns) tooWide.push(`${bodyColumns}: row ${i + 1} takes ${width.toFixed(1)}`)
+      })
+    }
+    expect(tooWide).toEqual([])
+    expect(spare).toBeLessThan(5)
+    await ui.unmount()
+  })
+}
+
+/** The rows a text takes in `columns` cells, broken between words. */
+const wrapped = (text: string, columns: number): number => {
+  let rows = 1
+  let used = 0
+  for (const word of text.split(' ')) {
+    const isNew = used > 0 && used + textWidth(` ${word}`) > columns
+    if (isNew) rows++
+    used = used === 0 || isNew ? textWidth(word) : used + textWidth(` ${word}`)
+  }
+  return rows
+}
+const wordsIn = (node: Node): string => (typeof node === 'string' ? node : childrenOf(node).map(wordsIn).join(''))
+/** The rows the opened details take: the frame 2, each line of words, each listed window with its note beside it. */
+const detailRows = (details: Node, bodyColumns: number): { rows: number; listed: number } => {
+  const inside = bodyColumns - 7 // the frame, its padding, the ✕ and the gap before it
+  const lines = childrenOf(childrenOf(details as Exclude<Node, string>)[0] as Exclude<Node, string>)
+  let listed = 0
+  const rows = lines.reduce((sum: number, line) => {
+    if (typeof line === 'string' || line.type === 'Text') return sum + wrapped(wordsIn(line), inside)
+    listed++
+    const parts = childrenOf(line)
+    const note = wordsIn(parts.at(-1)!)
+    if (!note.startsWith('limit')) return sum + 1
+    return sum + wrapped(note, inside - parts.slice(0, -1).reduce((cells: number, part) => cells + widthOf(part) + 2, 0))
+  }, 2)
+  return { rows, listed }
+}
+
+for (const item of ['five', 'seven']) {
+  test(`a click on ${item}: the list is cut so that nothing scrolls, at every width of the panel`, { timeoutMs: 30_000 }, async ($, on) => {
+    const DAY = 24 * 3_600_000
+    const kept = (reset: string, ms: number) => [1, 2, 3, 4, 5].map(n => ({ at: Date.parse(reset) - n * ms, percent: 100, full: Date.parse(reset) - n * ms - 3_600_000 }))
+    const { ui: first } = await startShowing([$, on], [...DEFAULT, 'seven'], undefined, undefined, {
+      usage: { rateLimits: [{ kind: 'five_hour', percentUsed: 62, resetsAt: IN_2H_14M }, { kind: 'seven_day', percentUsed: 62, resetsAt: IN_3D_4H }] },
+      store: { history: kept(IN_2H_14M, 5 * 3_600_000), weeks: kept(IN_3D_4H, 7 * DAY) },
+    })
+    await first.unmount()
+    const props = { ...BAND.props, maxRows: 12 }
+    const ui = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...props, bodyColumns: 170 } })
+    await ui.press({ key: `item-${item}` })
+    const tooHigh: string[] = []
+    const shown = new Map<number, number>()
+    for (let bodyColumns = 170; bodyColumns >= 40; bodyColumns--) {
+      await ui.redraw({ ...props, bodyColumns })
+      const tree = (await ui.drawn()) as Exclude<Node, string>
+      const { rows, listed } = detailRows(childrenOf(tree)[0]!, bodyColumns)
+      shown.set(bodyColumns, listed)
+      const all = rows + rowsOf(tree).length
+      if (all > 12 && listed > 1) tooHigh.push(`${bodyColumns}: ${all} rows, ${listed} windows`)
+    }
+    expect(tooHigh).toEqual([])
+    expect([shown.get(170), shown.get(100)]).toEqual(item === 'five' ? [5, 5] : [4, 4]) // all of them, where there is room
     await ui.unmount()
   })
 }

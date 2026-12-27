@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { NOW, TRANSCRIPT, after, startShowing, textsOf } from './kit'
+import { ALL_ITEMS, NOW, TRANSCRIPT, after, startShowing, textsOf } from './kit'
 
 // MCP servers, tool calls, a toast when a limit resets, and presets in the ⚙ pane.
 
@@ -125,11 +125,11 @@ test('presets in the ⚙ pane set the bar in one click', async ($, on) => {
   await pane.press({ key: 'preset-minimal' })
   expect(await onBar()).toEqual(['ctx', 'five', 'fiveReset'])
   await pane.press({ key: 'preset-limits' })
-  expect(await onBar()).toEqual(['five', 'fiveReset', 'pace', 'seven', 'sevenReset'])
+  expect(await onBar()).toEqual(['five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'budget'])
   await pane.press({ key: 'preset-session' })
   expect(await onBar()).toEqual(['ctx', 'tokens', 'time', 'worked', 'prompts', 'last', 'cost'])
   await pane.press({ key: 'preset-everything' })
-  expect((await onBar()).length).toBe(21)
+  expect((await onBar()).length).toBe(ALL_ITEMS.length)
   await pane.unmount()
   await ui.unmount()
 })

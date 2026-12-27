@@ -61,7 +61,11 @@ which can be well before 80%. **Click any item** to see its details.
 **Click 5h** to see how your last five 5-hour windows went. The list starts empty and fills up while you use Claude Code;
 usage on another device after Claude Code's last answer isn't in it.
 
-You can add more: 7-day limit, tokens, model, effort, session time and name, Claude's working time, lines changed,
+**Watching your weekly limit?** Add the 7-day items. `budget 16%/day` is how much you can use each day until the limit
+resets: what is left, shared out over the days left. Green from 14% (an even seventh a day), yellow below that, red below 7%.
+Click **7d** to see your last four weeks.
+
+You can add more: 7-day limit and budget, tokens, model, effort, session time and name, Claude's working time, lines changed,
 running agents, tool calls, MCP servers and a clock.
 
 ## Make it yours

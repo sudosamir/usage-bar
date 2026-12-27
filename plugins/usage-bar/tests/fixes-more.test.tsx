@@ -155,7 +155,7 @@ test('the 7-day reset left out of a bar of two rows is said too; not on the bar 
   await press('preset-minimal')
   expect(await fits(40)).toBe('Fits on one row in your panel.')
   await press('preset-limits')
-  expect(await fits(26)).toBe(
+  expect(await fits(42)).toBe(
     'Wraps to 2 rows in your panel; the first ends at 5-hour reset. The 7-day reset is left out to make room. Remove an item or pick a shorter preset.',
   )
 })

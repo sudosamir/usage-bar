@@ -60,7 +60,7 @@ export type Repo = {
 /** The ⚙ pane's last change, for its Undo: the layouts before and after it, and what it did. */
 export type Undo = { layout: Layout; after: Layout; label: string; id: number }
 
-/** A 5-hour window as kept in `$.store` under `history`: when it resets, its highest % seen, and when it was first seen at the limit. */
+/** A window of a limit as kept in `$.store`, the 5-hour ones under `history`, the 7-day ones under `weeks`: when it resets, its highest % seen, and when it was first seen at the limit. */
 export type Past = { readonly at: number; readonly percent: number; readonly full?: number }
 
 /** A preset of the person's own, kept in `$.store` under `presets`: the items on the bar, in order. */
@@ -75,6 +75,7 @@ export type ItemId =
   | 'pace'
   | 'seven'
   | 'sevenReset'
+  | 'budget'
   | 'time'
   | 'worked'
   | 'prompts'

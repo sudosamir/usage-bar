@@ -157,9 +157,10 @@ test('“Add to the bar” lists the items not shown, in groups; the rows above 
 
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
   const texts = (await pane.findAll({ type: 'Text' })).map(found => found.text)
-  expect(texts.filter(text => ['Limits', 'Context', 'Session', 'Work', 'Model', 'Other'].includes(text))).toEqual(['Context', 'Session', 'Work', 'Model', 'Other'])
+  expect(texts.filter(text => ['Limits', 'Context', 'Session', 'Work', 'Model', 'Other'].includes(text))).toEqual(['Limits', 'Context', 'Session', 'Work', 'Model', 'Other'])
   const adds = (await pane.findAll({ type: 'Button' })).map(button => button.key).filter(key => key?.startsWith('add-'))
   expect(adds).toEqual([
+    'add-budget',
     'add-cost',
     'add-time',
     'add-worked',

@@ -47,7 +47,7 @@ const compactAt = atom({ plugin: 'usage-bar', key: 'compactAt' } as const, 0)
 const running = atom({ plugin: 'usage-bar', key: 'running' } as const, { model: '', effort: '', title: '' } as Running)
 
 /** The items the bar can show, in their first order, and their names in the ⚙ pane. */
-const ITEMS: readonly ItemId[] = ['ctx', 'tokens', 'five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'time', 'worked', 'prompts', 'edits', 'branch', 'clock', 'last', 'cost', 'agents', 'mcp', 'tools', 'model', 'effort', 'title']
+const ITEMS: readonly ItemId[] = ['ctx', 'tokens', 'five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'budget', 'time', 'worked', 'prompts', 'edits', 'branch', 'clock', 'last', 'cost', 'agents', 'mcp', 'tools', 'model', 'effort', 'title']
 const ITEM_NAMES: Readonly<Record<ItemId, string>> = {
   ctx: 'Context window',
   tokens: 'Tokens in / out',
@@ -56,6 +56,7 @@ const ITEM_NAMES: Readonly<Record<ItemId, string>> = {
   pace: '5-hour pace',
   seven: '7-day usage',
   sevenReset: '7-day reset',
+  budget: '7-day budget',
   time: 'Session time',
   worked: 'Claude’s working time',
   prompts: 'Prompts you typed',
@@ -87,9 +88,11 @@ const describe = (id: ItemId, s: Settings): string => {
     case 'pace':
       return 'Where your 5-hour usage ends up if you keep working at your average rate so far in this window. In red, "limit in 1h 20m": at that rate you hit the limit before the reset. A dash in the first 10 minutes, and once the window is over.'
     case 'seven':
-      return `Your weekly usage limit: how much of the current 7-day window you have used. ${colors}`
+      return `Your weekly usage limit: how much of the current 7-day window you have used. ${colors} Click it on the bar for your last weeks.`
     case 'sevenReset':
       return 'When the 7-day window resets. In a narrow panel it is the first item to hide.'
+    case 'budget':
+      return `How much of your weekly limit you can use a day until it resets: what is left, shared out over the days left. Green from ${EVEN_DAY}% (an even seventh a day), yellow below that, red below ${LOW_DAY}%. On the last day it is all that is left.`
     case 'time':
       return 'How long ago this session began. A chat reopened from History counts from its first day; /clear starts it over.'
     case 'worked':
@@ -123,7 +126,7 @@ const describe = (id: ItemId, s: Settings): string => {
 
 /** The ⚙ pane's groups for the items to add, each item in one. */
 const GROUPS: readonly (readonly [string, readonly ItemId[]])[] = [
-  ['Limits', ['five', 'fiveReset', 'pace', 'seven', 'sevenReset']],
+  ['Limits', ['five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'budget']],
   ['Context', ['ctx', 'tokens', 'cost']],
   ['Session', ['time', 'worked', 'prompts', 'last', 'title']],
   ['Work', ['edits', 'branch', 'agents', 'tools']],
@@ -133,7 +136,7 @@ const GROUPS: readonly (readonly [string, readonly ItemId[]])[] = [
 /** One-click layouts in the ⚙ pane: these items on, in this order; every other item off. */
 const PRESETS: readonly (readonly [string, string, readonly ItemId[]])[] = [
   ['minimal', 'Minimal', ['ctx', 'five', 'fiveReset']],
-  ['limits', 'Limits', ['five', 'fiveReset', 'pace', 'seven', 'sevenReset']],
+  ['limits', 'Limits', ['five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'budget']],
   ['session', 'Session', ['ctx', 'tokens', 'time', 'worked', 'prompts', 'last', 'cost']],
   ['dev', 'Dev mode', ['ctx', 'branch', 'edits', 'tools', 'agents', 'mcp', 'last', 'cost']],
   ['everything', 'Everything', ITEMS],
@@ -388,6 +391,7 @@ type Figures = {
   pace: Pace
   seven: string
   sevenReset: string | null
+  budget: Pace
   time: string
   worked: string
   prompts: number
@@ -410,7 +414,7 @@ const LETTERS: readonly (readonly [number, string])[] = [
   [0.7, 'ftrJ/!'],
   [0.85, 'csz*-?'],
   [1, 'aekvxyEFLST↑↓»⇡⇣'],
-  [1.3, '+−=⇕ACDGHKRUVX'],
+  [1.3, '+−=<⇕ACDGHKRUVX'],
   [1.4, 'NOQw'],
   [1.7, '%mMW↻✘'],
   [1.9, '—…'],
@@ -437,6 +441,20 @@ type Room = {
 const GLYPHS: Room = { pie: 1, gauge: 5, icon: 'git', text: cellsOf, beside: 0, between: 3, gear: 3 }
 const CARDS: Room = { pie: 2.2, gauge: 6.6, icon: 2, text: letterCells, beside: 0, between: 3.2, gear: 4 }
 const LABELS: Room = { ...CARDS, icon: 'git', beside: 0.55, gear: 4.5 }
+
+/** The cells the opened details keep for their frame and its padding, the ✕ and the gap before it. */
+const PANEL_SIDES = 7
+/** The rows a text takes in `columns` cells, broken between words. */
+const rowsIn = (text: string, columns: number, room: Room): number => {
+  let rows = 1
+  let used = 0
+  for (const word of text.split(' ')) {
+    const isNew = used > 0 && used + room.text(` ${word}`) > columns
+    if (isNew) rows++
+    used = used === 0 || isNew ? room.text(word) : used + room.text(` ${word}`)
+  }
+  return rows
+}
 
 /** Cells each part of the row takes: its words, figures and pictures (a number: their cells), a space between two. */
 const partCells = (f: Figures, d: Detail, room: Room): Record<ItemId, number> => {
@@ -467,6 +485,7 @@ const partCells = (f: Figures, d: Detail, room: Room): Record<ItemId, number> =>
     title: size('chat', f.title),
     seven: size('7d', f.seven),
     sevenReset: size('↻', f.sevenReset ?? '—'),
+    budget: size(f.budget.word, f.budget.value),
   }
 }
 
@@ -609,6 +628,7 @@ const duration = (ms: number): string => {
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
 /** The local time as `18:42`. */
 const clockOf = (now: number): string => {
@@ -818,7 +838,7 @@ const untilReset = (limit: SessionRateLimit | undefined, now: number): string | 
   return Number.isFinite(at) ? span((at - now) / 60_000) : null
 }
 
-/** The 5h pace as drawn: a word, a value and its level. */
+/** The 5h pace, or the 7d budget, as drawn: a word, a value and its level. */
 type Pace = { readonly word: string; readonly value: string; readonly tint: Level }
 
 const FIVE_HOURS = 5 * 60
@@ -843,6 +863,68 @@ const paceOf = (limit: SessionRateLimit | undefined, now: number, s: Settings): 
   if (atReset >= 100) return { word: 'limit in', value: span(((100 - used) * elapsed) / used), tint: RED }
   const projected = Math.round(atReset)
   return { word: 'pace', value: `${projected}%`, tint: level(projected, s) }
+}
+
+const HOUR_MS = 3_600_000
+const DAY_MS = 24 * HOUR_MS
+/** The budget's colors, in % a day: green from an even seventh of the limit, red below half of that. */
+const EVEN_DAY = 14
+const LOW_DAY = 7
+
+/** A 7d window that still runs: what is left of its limit, for how many days, and how much was used a day so far. */
+type Week = {
+  /** % left, as the used % beside it rounds, so the two are 100 together; 0 only at the limit, less than 1 just below it. */
+  readonly left: number
+  readonly daysLeft: number
+  /** % left for each day until the reset, on the last day all of it. */
+  readonly perDay: number
+  /** % used a day since the window began, 7 days before its reset; null in its first day, when that is mostly noise. */
+  readonly rate: number | null
+}
+/** Null without a reading or a reset time, and once the window is over. */
+const weekOf = (limit: SessionRateLimit | undefined, now: number): Week | null => {
+  const daysLeft = (resetTime(limit) - now) / DAY_MS
+  if (limit === undefined || !(daysLeft > 0)) return null
+  const left = Math.round(limit.percentUsed) < 100 ? 100 - Math.round(limit.percentUsed) : Math.max(0, 100 - limit.percentUsed)
+  const daysGone = 7 - daysLeft
+  return { left, daysLeft, perDay: left / Math.max(1, daysLeft), rate: daysGone < 1 ? null : limit.percentUsed / daysGone }
+}
+
+/**
+ * What can be used of the 7d limit each day until the reset, rounded down: `budget 16%/day`. No forecast like the 5h
+ * pace: days are too uneven for one to come true.
+ */
+const budgetOf = (week: Week | null): Pace => {
+  if (week === null) return { word: 'budget', value: '—', tint: UNKNOWN }
+  if (week.left === 0) return { word: 'limit', value: 'reached', tint: RED }
+  const { perDay } = week
+  return { word: 'budget', value: perDay < 1 ? '<1%/day' : `${Math.floor(perDay)}%/day`, tint: perDay >= EVEN_DAY ? GREEN : perDay >= LOW_DAY ? YELLOW : RED }
+}
+
+/** The day a time to come is on: `today`, `tomorrow`, else `on Sunday`. */
+const dayAhead = (time: number, now: number): string => {
+  const day = new Date(time)
+  const tomorrow = new Date(now)
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  if (day.toDateString() === new Date(now).toDateString()) return 'today'
+  return day.toDateString() === tomorrow.toDateString() ? 'tomorrow' : `on ${WEEKDAYS[day.getDay()]}`
+}
+
+/** The budget in words, under the line that says how much is used. */
+const weekWords = (week: Week | null, now: number): string[] => {
+  if (week === null) return ['No reset time was reported, so the budget can’t be told.']
+  const { left, daysLeft, perDay, rate } = week
+  if (left === 0) return ['The limit is reached.']
+  const what = `${left < 1 ? 'Less than 1' : left}% left for ${span(daysLeft * 24 * 60)}`
+  const aDay = daysLeft <= 1 || left < 1 ? '' : perDay < 1 ? ': less than 1% a day' : `: about ${Math.floor(perDay)}% a day`
+  const soFar = rate === null || rate === 0 ? '' : ` So far you used ${rate < 1 ? 'less than 1' : `about ${Math.round(rate)}`}% a day.`
+  const daysToLimit = rate === null || rate === 0 ? Infinity : left / rate
+  // A hair too fast isn't said: both figures would be the same.
+  const isTooFast = daysToLimit < daysLeft && Math.round(rate ?? 0) > Math.floor(perDay)
+  return [
+    `${what}${aDay}.${soFar}`,
+    ...(isTooFast ? [`If you go on like that, you reach the limit ${dayAhead(now + daysToLimit * DAY_MS, now)}.`] : []),
+  ]
 }
 
 const windowOf = (limits: readonly SessionRateLimit[], kind: string): SessionRateLimit | undefined =>
@@ -1380,8 +1462,12 @@ const changeKept = async <T,>($: EngineInterface, key: string, of: (stored: unkn
   throw new Error('another session keeps changing it')
 }
 
-/** The earlier 5-hour windows a click on `5h` lists; one more is kept, the window running now. */
-const PAST_SHOWN = 5
+/** The limits whose windows are kept, each list under its own `key` in `$.store`: a click on `item` shows the last `shown`. */
+const KEPT = [
+  { kind: 'five_hour', item: 'five', key: 'history', name: '5-hour', ms: 5 * HOUR_MS, shown: 5 },
+  { kind: 'seven_day', item: 'seven', key: 'weeks', name: '7-day', ms: 7 * DAY_MS, shown: 4 },
+] as const
+type Kept = (typeof KEPT)[number]
 
 /** The kept windows, newest first, without what makes no sense. */
 const pastOf = (stored: unknown): readonly Past[] =>
@@ -1393,35 +1479,38 @@ const pastOf = (stored: unknown): readonly Past[] =>
     })
     .sort((a, b) => b.at - a.at)
 
-/** The reading this load of the module kept last: one no higher needs no look at the store. */
-const noted = { at: 0, percent: -1, isFull: false }
+/** The reading of each limit this load of the module kept last: one no higher needs no look at the store. */
+const noted = new Map<string, { at: number; percent: number; isFull: boolean }>()
 
 /**
- * Keeps the 5h window's highest reading for the list of earlier windows. The figures only grow within a window, so a
+ * Keeps the highest reading of a limit's window for the list of earlier windows. The figures only grow within a window, so a
  * lower one is an old one, of a session left open.
  */
-const keepWindow = async ($: EngineInterface): Promise<void> => {
+const keepWindow = async ($: EngineInterface, { kind, key, shown }: Kept): Promise<void> => {
   const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
-  const limit = windowOf(usage.rateLimits, 'five_hour')
+  const limit = windowOf(usage.rateLimits, kind)
   const at = resetTime(limit)
   if (limit === undefined || !(at > now)) return // no reset time tells no window; one that is over was kept while it ran
   const percent = Math.min(100, Math.round(limit.percentUsed))
   const isFull = limit.percentUsed >= 100 // 99.6 % shows as 100 as well
   const isSame = (other: number) => Math.abs(other - at) < SAME_WINDOW
-  if (isSame(noted.at) && percent <= noted.percent && (noted.isFull || !isFull)) return
-  await changeKept($, 'history', pastOf, list => {
+  const last = noted.get(kind)
+  if (last !== undefined && isSame(last.at) && percent <= last.percent && (last.isFull || !isFull)) return
+  await changeKept($, key, pastOf, list => {
     const kept = list.find(one => isSame(one.at))
     if (kept !== undefined && percent <= kept.percent && (kept.full !== undefined || !isFull)) return list
     const full = kept?.full ?? (isFull ? now : undefined)
     const newest: Past = { at, percent: Math.max(percent, kept?.percent ?? 0), ...(full === undefined ? {} : { full }) }
-    return [newest, ...list.filter(one => one !== kept)].sort((a, b) => b.at - a.at).slice(0, PAST_SHOWN + 1)
+    const all = [newest, ...list.filter(one => one !== kept)].sort((a, b) => b.at - a.at)
+    // Beside the windows to show, those still running: one for each account used.
+    return [...all.filter(one => one.at > now).slice(0, shown), ...all.filter(one => one.at <= now).slice(0, shown)]
   })
-  Object.assign(noted, { at, percent, isFull })
+  noted.set(kind, { at, percent, isFull })
 }
 
 /** The checks a new measurement calls for: where auto-compact comes, for the context's color, and the warnings. */
 const watch = async ($: EngineInterface, s: Settings): Promise<void> => {
-  await keepWindow($).catch(() => undefined) // the next check tries again
+  for (const kept of KEPT) await keepWindow($, kept).catch(() => undefined) // the next check tries again
   if (!(await readSwitches($))) return // the next check reads them again
   // Only for someone to see: the context's color on the bar, or its warning.
   const isUsed = (await read($, warnings)) || (await read($, layout)).some(item => item.id === 'ctx' && item.on)
@@ -1500,6 +1589,8 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
   const point = await read($, compactAt)
   const ctxTint = contextState(usage.context, point, settings).tint
   const pace = paceOf(five, now, settings)
+  const week = weekOf(seven, now)
+  const budget = budgetOf(week)
 
   const here = await read($, repo)
   // The model before the first request: the session's, as /model sets it.
@@ -1520,6 +1611,7 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
     pace,
     seven: sevenPct === undefined ? '—' : `${sevenPct}%`,
     sevenReset: sevenPct === undefined ? null : untilReset(seven, now),
+    budget,
     time: span((now - usage.startedAt) / 60_000),
     worked: span(used.workedMs / 60_000),
     prompts: used.prompts,
@@ -1608,8 +1700,9 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       }
       case 'seven':
       case 'sevenReset':
+      case 'budget':
         if (isSevenOver) return over('7-day', seven)
-        return sevenPct === undefined ? noLimit('7-day') : [`7-day limit ${sevenPct}% used${at(seven)}.`]
+        return sevenPct === undefined ? noLimit('7-day') : [`7-day limit ${sevenPct}% used${at(seven)}.`, ...weekWords(week, now)]
       case 'cost':
         return usage.cost === undefined
           ? ['Claude Code keeps no cost estimate for this session.']
@@ -1729,6 +1822,7 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
     pace: () => [tap('pace', pace.word), sp, <Text bold tabular color={pace.tint.text}>{pace.value}</Text>],
     seven: () => [tap('seven', '7d'), sp, <Text bold tabular color={color(sevenPct).text}>{figures.seven}</Text>],
     sevenReset: () => countdown('sevenReset', figures.sevenReset),
+    budget: () => [tap('budget', budget.word), sp, <Text bold tabular color={budget.tint.text}>{budget.value}</Text>],
     time: () => [tap('time', 'session'), sp, <Text bold tabular>{figures.time}</Text>],
     worked: () => [tap('worked', 'worked'), sp, <Text bold tabular>{figures.worked}</Text>],
     prompts: () => [<Text bold tabular>{String(figures.prompts)}</Text>, sp, tap('prompts', promptsWord(figures.prompts))],
@@ -1791,34 +1885,62 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
     )
   }
 
+  /** The first column of a kept window, in cells: a week's dates (`Nov 24 – Nov 30`), or the day of a 5-hour one. */
+  const WEEK_CELLS = 15
+  const DAY_CELLS = 6
+  /** `Dec 5`. */
+  const dateOf = (time: number): string => `${new Date(time).toDateString().slice(4, 7)} ${new Date(time).getDate()}`
   /** The day a window began: `Today`, `Thu` within a week, else `Dec 12`. */
   const dayOf = (time: number): string => {
-    const date = new Date(time)
-    if (date.toDateString() === new Date(now).toDateString()) return 'Today'
-    return now - time < 6 * 24 * 3_600_000 ? DAYS[date.getDay()]! : date.toDateString().slice(4, 10)
+    if (new Date(time).toDateString() === new Date(now).toDateString()) return 'Today'
+    return now - time < 6 * DAY_MS ? DAYS[new Date(time).getDay()]! : dateOf(time)
   }
-  /** What a click on `5h` lists under its words: the last windows that are over, `most` at most, newest first. */
-  const history = async (most: number): Promise<JSX.Element[]> => {
-    const past = pastOf(await $.store.get('history').catch(() => undefined)).filter(one => one.at <= now)
-    // Without a reading there may never be one (an API key): nothing is promised.
-    if (past.length === 0) return fivePct === undefined ? [] : [<Text dimColor>Your 5-hour windows will be listed here once they end.</Text>]
-    return [
-      <Text dimColor>Earlier 5-hour windows, as last seen here</Text>,
-      ...past.slice(0, Math.max(1, Math.min(PAST_SHOWN, most))).map(({ at, percent, full }) => (
-        <Box key={`past-${at}`} flexDirection="row" flexWrap="nowrap" alignItems="center" columnGap={2}>
-          <Box width={6} flexShrink={0}>
-            <Text>{dayOf(at - FIVE_HOURS * 60_000)}</Text>
-          </Box>
+  /** When a kept window ran: `Thu  09:00 – 14:00`, or a week's dates, in columns. */
+  const whenOf = (kind: Kept['kind'], from: number, to: number): JSX.Element[] =>
+    kind === 'seven_day'
+      ? [
+          <Box width={WEEK_CELLS} flexShrink={0}>
+            <Text tabular>{`${dateOf(from)} – ${dateOf(to)}`}</Text>
+          </Box>,
+        ]
+      : [
+          <Box width={DAY_CELLS} flexShrink={0}>
+            <Text>{dayOf(from)}</Text>
+          </Box>,
           <Box flexShrink={0}>
-            <Text tabular>{`${clockOf(at - FIVE_HOURS * 60_000)} – ${clockOf(at)}`}</Text>
-          </Box>
-          {opts.columns > 0 && opts.columns < NARROW
+            <Text tabular>{`${clockOf(from)} – ${clockOf(to)}`}</Text>
+          </Box>,
+        ]
+  /**
+   * What a click on `5h` or `7d` lists under its words `said`: that limit's last windows that are over, newest first, as
+   * many as the band's `maxRows` have room for without scrolling, one at least.
+   */
+  const history = async ({ kind, key, name, ms, shown: most }: Kept, said: readonly string[], maxRows: number): Promise<JSX.Element[]> => {
+    const past = pastOf(await $.store.get(key).catch(() => undefined)).filter(one => one.at <= now)
+    // Without a reading there may never be one (an API key): nothing is promised.
+    const isRead = (kind === 'seven_day' ? sevenPct : fivePct) !== undefined
+    if (past.length === 0) return isRead ? [<Text dimColor>{`Your ${name} windows will be listed here once they end.`}</Text>] : []
+    const heading = `Earlier ${name} windows, as last seen here`
+    const noteOf = ({ full }: Past) => (full === undefined ? '' : `limit reached by ${kind === 'seven_day' ? `${DAYS[new Date(full).getDay()]} ` : ''}${clockOf(full)}`)
+    const isNarrow = opts.columns > 0 && opts.columns < NARROW
+    const inside = opts.columns > 0 ? opts.columns - PANEL_SIDES : Infinity
+    /** What is before a window's note: when it ran, the gauge and the %, with the gaps. */
+    const before = (kind === 'seven_day' ? WEEK_CELLS : DAY_CELLS + 2 + room.text('00:00 – 00:00')) + (isNarrow ? 0 : 2 + room.gauge) + 2 + 4 + 2
+    // Less the frame, the words, the heading and the bar.
+    let left = maxRows - 2 - rows.length - [...said, heading].reduce((sum, line) => sum + rowsIn(line, inside, room), 0)
+    const fitting = past.slice(0, most).filter((one, i) => (left -= rowsIn(noteOf(one), inside - before, room)) >= 0 || i === 0)
+    return [
+      <Text dimColor>{heading}</Text>,
+      ...fitting.map(({ at, percent, full }) => (
+        <Box key={`past-${at}`} flexDirection="row" flexWrap="nowrap" alignItems="center" columnGap={2}>
+          {whenOf(kind, at - ms, at)}
+          {isNarrow
             ? []
-            : [picture(gauge(percent, color(percent)), `${percent}% of the 5-hour limit used`, 46, 8, gaugeGlyphs(percent), color(percent))]}
+            : [picture(gauge(percent, color(percent)), `${percent}% of the ${name} limit used`, 46, 8, gaugeGlyphs(percent), color(percent))]}
           <Box width={4} flexShrink={0} justifyContent="flex-end">
             <Text bold tabular color={color(percent).text}>{`${percent}%`}</Text>
           </Box>
-          {full === undefined ? [] : [<Text dimColor>{`limit reached by ${clockOf(full)}`}</Text>]}
+          {full === undefined ? [] : [<Text dimColor>{noteOf({ at, percent, full })}</Text>]}
         </Box>
       )),
     ]
@@ -2032,8 +2154,8 @@ export const register: Register = (on, options) => {
      */
     const open = (await read($, details)) as ItemId | ''
     const said = open !== '' && shown.includes(open) ? detailsOf(open) : undefined
-    // What the band has room for without scrolling, less its frame, those words, the list's heading and the bar.
-    const past = said !== undefined && open === 'five' ? await history(e.props.maxRows - 3 - said.length - rows.length) : []
+    const kept = KEPT.find(one => one.item === open)
+    const past = said !== undefined && kept !== undefined ? await history(kept, said, e.props.maxRows) : []
     const panel =
       said === undefined
         ? []

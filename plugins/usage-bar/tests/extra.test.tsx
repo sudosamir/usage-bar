@@ -45,7 +45,7 @@ test('a click on an item shows its details above the bar; a second click, or ✕
   expect(keys.length).toBeGreaterThan(1)
   const five = (await ui.findAll({ type: 'Text' })).map(t => t.text).join(' ')
   expect(five).toMatch(/5-hour limit 38% used/)
-  expect(five).toMatch(/resets at \d\d:\d\d, in 2h 14m/)
+  expect(five).toMatch(/resets at (\w{3} )?\d\d:\d\d, in 2h 14m/)
   await ui.press({ key: 'item-five' })
   expect(await ui.find({ type: 'Box', key: 'details' })).toBeUndefined()
 

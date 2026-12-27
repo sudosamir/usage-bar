@@ -523,7 +523,7 @@ test('the ⚙ pane counts wide characters in what fits, and says when the 7-day 
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await pane.press({ key: 'preset-limits' })
   await pane.unmount()
-  expect(await fits(55)).toBe('Fits on one row in your panel, with the 7-day reset left out to make room.')
+  expect(await fits(76)).toBe('Fits on one row in your panel, with the 7-day reset left out to make room.')
   expect(await fits(200)).toBe('Fits on one row in your panel.')
 })
 

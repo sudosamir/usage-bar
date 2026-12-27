@@ -52,11 +52,11 @@ test('Reset asks first: No leaves the bar, Yes resets it', async ($, on) => {
   const pane = await $.ui.mount({ ...PANE, surface: 'vscode' })
   await pane.press({ key: 'preset-limits' })
   await pane.press({ key: 'reset' })
-  expect(await onBar(pane)).toEqual(['five', 'fiveReset', 'pace', 'seven', 'sevenReset']) // not yet
+  expect(await onBar(pane)).toEqual(['five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'budget']) // not yet
   expect(await words(pane)).toMatch(/Reset the bar to the default\?/)
   await pane.press({ key: 'reset-no' })
   expect(await pane.find({ type: 'Button', key: 'reset-yes' })).toBeUndefined()
-  expect(await onBar(pane)).toEqual(['five', 'fiveReset', 'pace', 'seven', 'sevenReset'])
+  expect(await onBar(pane)).toEqual(['five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'budget'])
   await pane.press({ key: 'reset' })
   await pane.press({ key: 'reset-yes' })
   expect(await onBar(pane)).toEqual(['five', 'fiveReset', 'pace', 'ctx', 'cost', 'last', 'prompts', 'branch'])

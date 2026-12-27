@@ -134,7 +134,7 @@ test('no more than the newest six are kept: five to show, and the one running', 
   expect((held.valueOf_('history') as { percent: number }[]).map(one => one.percent)).toEqual([20, 1, 2, 3, 4, 5])
 })
 
-test('nothing is kept without a reset time, for a window that is over, or for the 7-day limit', async ($, on) => {
+test('nothing is kept without a reset time, for a window that is over, or of the 7-day limit in this list', async ($, on) => {
   const { held, figures, check } = await started([$, on], {}, { kind: 'five_hour', percentUsed: 50 } as never)
   figures.rateLimits = [five(60, NOW - 60_000)]
   await check()
@@ -170,7 +170,7 @@ test('a click on 5h lists the windows that are over, newest first: day, times, g
   const day = (at: number) => {
     const start = new Date(at - 5 * HOUR)
     if (start.toDateString() === new Date(NOW).toDateString()) return 'Today'
-    return NOW - at < 6 * DAY ? start.toDateString().slice(0, 3) : start.toDateString().slice(4, 10)
+    return NOW - at < 6 * DAY ? start.toDateString().slice(0, 3) : `${start.toDateString().slice(4, 7)} ${start.getDate()}`
   }
   expect(await historyOf(ui)).toEqual([
     `${day(a)} ${times(a)} 18%`,
@@ -200,10 +200,8 @@ test('none yet: it says they come; other items’ details have no history', asyn
   const { ui } = await startShowing([$, on], ['five', 'pace', 'seven'])
   expect(await historyOf(ui)).toEqual([])
   expect((await ui.find({ type: 'Box', key: 'details' }))?.text).toMatch(/Your 5-hour windows will be listed here once they end\./)
-  for (const item of ['pace', 'seven']) {
-    await ui.press({ key: `item-${item}` })
-    expect((await ui.find({ type: 'Box', key: 'details' }))?.text).not.toMatch(/windows/)
-  }
+  await ui.press({ key: 'item-pace' })
+  expect((await ui.find({ type: 'Box', key: 'details' }))?.text).not.toMatch(/windows/)
   await ui.unmount()
 })
 
@@ -238,7 +236,7 @@ test('a narrow panel leaves the gauge out; the terminal draws it in glyphs and l
   const { ui } = await startShowing([$, on], ['five'], undefined, undefined, kept(...windows))
   await ui.unmount()
   const narrow = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...TALL.props, bodyColumns: 45 } })
-  expect((await historyOf(narrow)).length).toBe(5)
+  expect((await historyOf(narrow)).length).toBe(4) // the bar and the words take a second row each: no room for the fifth
   expect((await narrow.findAll({ type: 'Svg' })).filter(svg => String(svg.props.alt).includes('of the 5-hour limit')).length).toBe(0)
   await narrow.press({ key: 'item-five' })
   await narrow.unmount()
