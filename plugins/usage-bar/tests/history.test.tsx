@@ -187,6 +187,21 @@ test('a click on 5h lists the windows that are over, newest first: day, times, g
   await ui.unmount()
 })
 
+test('a window last seen just below the limit: >99%, its gauge not full; 100% only where the limit was reached', { options: { terminal: true } }, async ($, on) => {
+  // Both are kept as 100: `full`, kept since the first version for a reading of 100, tells them apart.
+  const [near, full] = [NOW - HOUR, NOW - 7 * HOUR]
+  const { ui } = await startShowing([$, on], ['five'], undefined, undefined, kept({ at: near, percent: 100 }, { at: full, percent: 100, full: full - HOUR }))
+  expect((await historyOf(ui)).map(row => row.split('–')[1]?.trim())).toEqual([`${clock(near)} >99%`, `${clock(full)} 100% limit reached by ${clock(full - HOUR)}`])
+  expect((await ui.find({ type: 'Text', text: '>99%' }))?.props.color).toBe('red')
+  const alts = (await ui.findAll({ type: 'Svg' })).map(svg => svg.props.alt)
+  expect(alts.filter(alt => String(alt).includes('of the 5-hour'))).toEqual(['>99% of the 5-hour limit used', '100% of the 5-hour limit used'])
+  await ui.press({ key: 'item-five' })
+  await ui.unmount()
+  const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await historyOf(terminal)).map(row => /[█░]+ >?\d+%/.exec(row)?.[0])).toEqual(['████░ >99%', '█████ 100%'])
+  await terminal.unmount()
+})
+
 test('five at most; the current window is not among them', async ($, on) => {
   const windows = [0, 1, 2, 3, 4, 5, 6].map(n => ({ at: RESET - n * 6 * HOUR, percent: 10 + n }))
   const first = await startShowing([$, on], ['five'], undefined, undefined, kept(...windows))
@@ -217,7 +232,8 @@ test('no 5h reading: earlier windows still show; with none (an API key) nothing 
 
 test('what is saved but makes no sense is left out', async ($, on) => {
   const { ui } = await startShowing([$, on], ['five'], undefined, undefined, kept(null as never, { at: 'x', percent: 5 }, { at: NOW - HOUR }, { at: NOW - 8 * HOUR, percent: 1e9, full: 'y' }))
-  expect((await historyOf(ui)).map(row => row.split(' ').at(-1))).toEqual(['100%'])
+  // 1e9 is cut to 100; without a time in `full` nothing says the limit was reached.
+  expect((await historyOf(ui)).map(row => row.split(' ').at(-1))).toEqual(['>99%'])
   await ui.unmount()
 })
 

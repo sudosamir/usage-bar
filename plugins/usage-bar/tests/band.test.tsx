@@ -78,8 +78,8 @@ test('the countdown moves with the clock', async ($, on) => {
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
   expect(await ui.find({ type: 'Text', text: '2h 14m' })).toBeDefined()
 
-  await clock.advance(5 * 60_000)
-  expect(await ui.find({ type: 'Text', text: '2h 9m' })).toBeDefined()
+  await clock.advance(60_000)
+  expect(await ui.find({ type: 'Text', text: '2h 13m' })).toBeDefined()
   await ui.unmount()
 })
 

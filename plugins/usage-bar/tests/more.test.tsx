@@ -75,12 +75,14 @@ test('a toast when the 5-hour limit resets while the session is open, once', asy
       toasts.push(String((e as { text?: unknown }).text))
       return { value: undefined } as never
     })
-  }, { resets: { five: new Date(NOW + 60_000).toISOString() } })
+  }, { resets: { five: new Date(NOW + 20_000).toISOString() } })
+  // A check every 15 seconds: the first comes before the reset, the second after it.
+  await clock.advance(15_000)
   expect(toasts).toEqual([])
-  await clock.advance(2 * 60_000)
+  await clock.advance(15_000)
   expect(toasts.length).toBe(1)
   expect(toasts[0]).toMatch(/^Your 5-hour limit has reset/) // the app draws the plugin's name before it
-  await clock.advance(5 * 60_000)
+  await clock.advance(30_000)
   expect(toasts.length).toBe(1)
   await ui.unmount()
 })

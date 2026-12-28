@@ -438,7 +438,7 @@ test('with the context off the bar and warnings off, nobody needs the auto-compa
   await ui.unmount()
 })
 
-test('at 99.5% the warning says the limit is reached, and not when it will be', { options: { alert_at: 100 } }, async ($, on) => {
+test('red from 100%: the warning still comes at 99.5%, as the figure turns red, but doesn’t say the limit is reached', { options: { alert_at: 100 } }, async ($, on) => {
   const toasts: string[] = []
   const { ui } = await startShowing([$, on], ['five'], undefined, () => {
     on('session.surfaces', () => ({ value: ['vscode'] }))
@@ -447,7 +447,7 @@ test('at 99.5% the warning says the limit is reached, and not when it will be', 
       return { value: undefined } as never
     })
   }, { usage: { rateLimits: [{ kind: 'five_hour', percentUsed: 99.5, resetsAt: stamp(NOW + 134 * MIN) }] } })
-  expect(toasts).toEqual(['You reached your 5-hour limit. It resets in 2h 14m.'])
+  expect(toasts).toEqual(['Your 5-hour usage is at >99%. At this rate you reach the limit in <1m.'])
   await ui.unmount()
 })
 

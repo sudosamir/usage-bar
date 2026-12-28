@@ -13,8 +13,8 @@ test('the clock shows the local time and moves with it', async ($, on) => {
   const { ui, clock } = await startShowing([$, on], ['clock'])
   const texts = (await textsOf(ui)).map(t => t.text)
   expect(texts).toContain(hhmm(NOW))
-  await clock.advance(5 * 60_000)
-  expect((await textsOf(ui)).map(t => t.text)).toContain(hhmm(NOW + 5 * 60_000))
+  await clock.advance(60_000)
+  expect((await textsOf(ui)).map(t => t.text)).toContain(hhmm(NOW + 60_000))
   await ui.unmount()
 })
 

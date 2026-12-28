@@ -86,6 +86,28 @@ test('straight to 100 %: the limit is reached, not “at this rate”', async ($
   expect(toasts).toEqual(['You reached your 5-hour limit. It resets in 2h 14m.'])
 })
 
+test('a rate that reaches the limit just at the reset: the toast names the reset', async ($, on) => {
+  const { toasts } = await started([$, on], { rateLimits: [five(80, 60)] })
+  expect(toasts).toEqual(['Your 5-hour usage is at 80%. It resets in 1h 0m.'])
+})
+
+test('less than a minute to the limit: <1m, not 0m', async ($, on) => {
+  const { toasts } = await started([$, on], { rateLimits: [five(99, 270)] })
+  expect(toasts).toEqual(['Your 5-hour usage is at 99%. At this rate you reach the limit in <1m.'])
+})
+
+for (const percent of [99.5, 99.9]) {
+  test(`${percent} %: near the limit, not at it; still one toast for each window once it is reached`, async ($, on) => {
+    const { toasts, usage, held, check } = await started([$, on], { rateLimits: [five(percent), seven(percent)] })
+    const said = ['Your 5-hour usage is at >99%. At this rate you reach the limit in <1m.', 'Your 7-day usage is at >99%. It resets in 3d 4h.']
+    expect(toasts).toEqual(said)
+    expect([held.valueOf_('warned-five_hour'), held.valueOf_('warned-seven_day')]).toEqual([NOW + 134 * 60_000, NOW + 4560 * 60_000])
+    usage.rateLimits = [five(100), seven(100)]
+    await check()
+    expect(toasts).toEqual(said)
+  })
+}
+
 test('the next window warns again', async ($, on) => {
   const { toasts, usage, check } = await started([$, on], { rateLimits: [five(85)] })
   usage.rateLimits = [five(3, 134 + 300)]

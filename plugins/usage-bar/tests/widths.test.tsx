@@ -13,7 +13,7 @@ const FONT: readonly (readonly [number, string])[] = [
   [1.65, 'm'], [1.7, 'M'], [1.8, 'W'], [1.85, '—'], [0.95, '–'], [0.45, ';’'], [0.75, '-'],
   // The git symbols, measured in Edge on Windows (Segoe UI and the font it falls back to).
   [0.56, '!'], [0.83, '?'], [1, '»⇡⇣'], [1.3, '=⇕'], [1.55, '✘'],
-  [1.3, '<'], // of the budget's `<1%/day`
+  [1.3, '<>'], // of the budget's `<1%/day`, the pace's `<1m` and a limit's `>99%`
 ]
 const PIXELS = 7 // of one cell: `0` at 13 px
 const BESIDE = 0.55 // what VS Code adds after a clickable word, and before one that follows a figure
@@ -117,6 +117,28 @@ for (const [form, seven] of [['27%/day', 12], ['<1%/day', 97], ['reached', 100],
     await ui.unmount()
   })
 }
+
+test('the Limits preset just below both limits (>99%, limit in <1m): every row fits in VS Code, at every width of the panel', { timeoutMs: 30_000 }, async ($, on) => {
+  const { ui } = await startShowing([$, on], ['five', 'fiveReset', 'pace', 'seven', 'sevenReset', 'budget'], undefined, undefined, {
+    usage: { rateLimits: [{ kind: 'five_hour', percentUsed: 99.6, resetsAt: IN_2H_14M }, { kind: 'seven_day', percentUsed: 99.6, resetsAt: IN_3D_4H }] },
+  })
+  const wrong: string[] = []
+  let spare = Infinity
+  for (let bodyColumns = 170; bodyColumns >= 40; bodyColumns--) {
+    await ui.redraw({ ...BAND.props, bodyColumns })
+    const drawn = (await ui.findAll({ type: 'Text' })).map(text => text.text)
+    if (drawn.filter(text => text === '>99%').length !== 2 || !drawn.includes('<1m') || !drawn.includes('<1%/day')) wrong.push(`${bodyColumns}: ${drawn.join(' ')}`)
+    const rows = rowsOf((await ui.drawn()) as Node)
+    rows.forEach((row, i) => {
+      const width = widthOf(row)
+      if (rows.length === 1) spare = Math.min(spare, bodyColumns - width)
+      if (width > bodyColumns) wrong.push(`${bodyColumns}: row ${i + 1} takes ${width.toFixed(1)}`)
+    })
+  }
+  expect(wrong).toEqual([])
+  expect(spare).toBeLessThan(5)
+  await ui.unmount()
+})
 
 /** The rows a text takes in `columns` cells, broken between words. */
 const wrapped = (text: string, columns: number): number => {

@@ -104,9 +104,10 @@ test('the pace shows from the tenth minute of a window', async ($, on) => {
   await ui.unmount()
 })
 
-test('a rate that reaches 100 % just as the window ends counts as reaching the limit', async ($, on) => {
+test('a rate that reaches 100 % just as the window ends is a pace of 100 %, not a limit before the reset', async ($, on) => {
   const { ui } = await showing([$, on], ['pace'], { rateLimits: [limit('five_hour', 50, 150)] })
-  expect(await after(ui, 'limit in')).toEqual({ text: '2h 30m', color: 'red' })
+  expect(await after(ui, 'pace')).toEqual({ text: '100%', color: 'red' })
+  expect(await after(ui, 'limit in')).toBeUndefined()
   await ui.unmount()
 })
 

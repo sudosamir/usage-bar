@@ -415,7 +415,7 @@ const LETTERS: readonly (readonly [number, string])[] = [
   [0.7, 'ftrJ/!'],
   [0.85, 'csz*-?'],
   [1, 'aekvxyEFLST↑↓»⇡⇣'],
-  [1.3, '+−=<⇕ACDGHKRUVX'],
+  [1.3, '+−=<>⇕ACDGHKRUVX'],
   [1.4, 'NOQw'],
   [1.7, '%mMW↻✘'],
   [1.9, '—…'],
@@ -822,6 +822,16 @@ const span = (minutes: number): string => {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
 }
 
+/** A limit's use as shown, and the % its gauge is filled to. */
+type Use = { readonly text: string; readonly fill: number }
+/**
+ * How a limit's use reads, from its rounded %: 100% is only for a limit that is reached. What rounds to 100 below that is
+ * `>99%`, and its gauge isn't full.
+ */
+const useOf = (rounded: number, isReached: boolean): Use =>
+  rounded >= 100 && !isReached ? { text: '>99%', fill: 99 } : { text: `${rounded}%`, fill: rounded }
+const useIn = ({ percentUsed }: SessionRateLimit): Use => useOf(Math.round(percentUsed), percentUsed >= 100)
+
 const resetTime = (limit: SessionRateLimit | undefined): number => {
   const at = limit?.resetsAt === undefined ? NaN : Date.parse(limit.resetsAt)
   return Number.isFinite(at) ? at : NaN
@@ -842,13 +852,15 @@ const untilReset = (limit: SessionRateLimit | undefined, now: number): string | 
 /** The 5h pace, or the 7d budget, as drawn: a word, a value and its level. */
 type Pace = { readonly word: string; readonly value: string; readonly tint: Level }
 
+const MINUTE_MS = 60_000
 const FIVE_HOURS = 5 * 60
 /** Before this many minutes of a window the rate is mostly noise: the pace shows a dash. */
 const PACE_AFTER = 10
 
 /**
  * The 5h window at its current rate: the % it ends at (`pace 54%`), or, when that rate reaches 100 % before the
- * reset, the time until it does (`limit in 2h 0m`). The window began 5 hours before its reset.
+ * reset, the time until it does (`limit in 2h 0m`, `<1m` under a minute). Just at the reset is not before it: `pace 100%`.
+ * The window began 5 hours before its reset.
  */
 const paceOf = (limit: SessionRateLimit | undefined, now: number, s: Settings): Pace => {
   const unknown: Pace = { word: 'pace', value: '—', tint: UNKNOWN }
@@ -857,11 +869,14 @@ const paceOf = (limit: SessionRateLimit | undefined, now: number, s: Settings): 
   if (isOver(limit, now)) return unknown
   const used = limit.percentUsed
   if (used >= 100) return { word: 'limit', value: 'reached', tint: RED }
-  const left = (at - now) / 60_000
-  const elapsed = FIVE_HOURS - left
-  if (elapsed < PACE_AFTER) return unknown
-  const atReset = (used * FIVE_HOURS) / elapsed
-  if (atReset >= 100) return { word: 'limit in', value: span(((100 - used) * elapsed) / used), tint: RED }
+  // In whole milliseconds: in minutes, floating point puts a rate that ends at just 100 % a hair above or below it.
+  const elapsed = FIVE_HOURS * MINUTE_MS - (at - now)
+  if (elapsed < PACE_AFTER * MINUTE_MS) return unknown
+  const atReset = (used * FIVE_HOURS * MINUTE_MS) / elapsed
+  if (atReset > 100) {
+    const toLimit = Math.round(((100 - used) * elapsed) / used)
+    return { word: 'limit in', value: toLimit < MINUTE_MS ? '<1m' : span(toLimit / MINUTE_MS), tint: RED }
+  }
   const projected = Math.round(atReset)
   return { word: 'pace', value: `${projected}%`, tint: level(projected, s) }
 }
@@ -874,7 +889,7 @@ const LOW_DAY = 7
 
 /** A 7d window that still runs: what is left of its limit, for how many days, and how much was used a day so far. */
 type Week = {
-  /** % left, as the used % beside it rounds, so the two are 100 together; 0 only at the limit, less than 1 just below it. */
+  /** % left, not rounded; 0 only at the limit. */
   readonly left: number
   readonly daysLeft: number
   /** % left for each day until the reset, on the last day all of it. */
@@ -882,11 +897,16 @@ type Week = {
   /** % used a day since the window began, 7 days before its reset; null in its first day, when that is mostly noise. */
   readonly rate: number | null
 }
+/**
+ * Rounded down to `decimals`: what is left never reads as more than it is. A figure that floating point puts a hair below
+ * a round one (14.999999999999998) is that round one.
+ */
+const down = (n: number, decimals = 0): number => Math.floor(n * 10 ** decimals + 1e-9) / 10 ** decimals
 /** Null without a reading or a reset time, and once the window is over. */
 const weekOf = (limit: SessionRateLimit | undefined, now: number): Week | null => {
   const daysLeft = (resetTime(limit) - now) / DAY_MS
   if (limit === undefined || !(daysLeft > 0)) return null
-  const left = Math.round(limit.percentUsed) < 100 ? 100 - Math.round(limit.percentUsed) : Math.max(0, 100 - limit.percentUsed)
+  const left = Math.max(0, 100 - limit.percentUsed)
   const daysGone = 7 - daysLeft
   return { left, daysLeft, perDay: left / Math.max(1, daysLeft), rate: daysGone < 1 ? null : limit.percentUsed / daysGone }
 }
@@ -898,8 +918,8 @@ const weekOf = (limit: SessionRateLimit | undefined, now: number): Week | null =
 const budgetOf = (week: Week | null): Pace => {
   if (week === null) return { word: 'budget', value: '—', tint: UNKNOWN }
   if (week.left === 0) return { word: 'limit', value: 'reached', tint: RED }
-  const { perDay } = week
-  return { word: 'budget', value: perDay < 1 ? '<1%/day' : `${Math.floor(perDay)}%/day`, tint: perDay >= EVEN_DAY ? GREEN : perDay >= LOW_DAY ? YELLOW : RED }
+  const perDay = down(week.perDay)
+  return { word: 'budget', value: perDay < 1 ? '<1%/day' : `${perDay}%/day`, tint: perDay >= EVEN_DAY ? GREEN : perDay >= LOW_DAY ? YELLOW : RED }
 }
 
 /** The day a time to come is on: `today`, `tomorrow`, else `on Sunday`. */
@@ -925,14 +945,16 @@ const cachedWords = ({ input, cached }: Tally): string[] => {
 /** The budget in words, under the line that says how much is used. */
 const weekWords = (week: Week | null, now: number): string[] => {
   if (week === null) return ['No reset time was reported, so the budget can’t be told.']
-  const { left, daysLeft, perDay, rate } = week
+  const { left, daysLeft, rate } = week
+  const perDay = down(week.perDay)
   if (left === 0) return ['The limit is reached.']
-  const what = `${left < 1 ? 'Less than 1' : left}% left for ${span(daysLeft * 24 * 60)}`
-  const aDay = daysLeft <= 1 || left < 1 ? '' : perDay < 1 ? ': less than 1% a day' : `: about ${Math.floor(perDay)}% a day`
+  // With the reading's decimal, so that it agrees with the budget: on the last day `9.6% left` is `9%/day`.
+  const what = `${left < 1 ? 'Less than 1' : down(left, 1)}% left for ${span(daysLeft * 24 * 60)}`
+  const aDay = daysLeft <= 1 || left < 1 ? '' : perDay < 1 ? ': less than 1% a day' : `: about ${perDay}% a day`
   const soFar = rate === null || rate === 0 ? '' : ` So far you used ${rate < 1 ? 'less than 1' : `about ${Math.round(rate)}`}% a day.`
   const daysToLimit = rate === null || rate === 0 ? Infinity : left / rate
   // A hair too fast isn't said: both figures would be the same.
-  const isTooFast = daysToLimit < daysLeft && Math.round(rate ?? 0) > Math.floor(perDay)
+  const isTooFast = daysToLimit < daysLeft && Math.round(rate ?? 0) > perDay
   return [
     `${what}${aDay}.${soFar}`,
     ...(isTooFast ? [`If you go on like that, you reach the limit ${dayAhead(now + daysToLimit * DAY_MS, now)}.`] : []),
@@ -1436,13 +1458,13 @@ const watchLimits = async ($: EngineInterface, s: Settings): Promise<void> => {
     const at = resetTime(limit)
     const percent = Math.round(limit?.percentUsed ?? 0) // as the bar rounds it, so the toast comes as the figure turns red
     // Without a reset time the window can't be told from the next; one that is over is old news.
-    if (percent < s.alertAt || !Number.isFinite(at) || at <= now) continue
+    if (limit === undefined || percent < s.alertAt || !Number.isFinite(at) || at <= now) continue
     if (Math.abs((warned.windows.get(kind) ?? 0) - at) < SAME_WINDOW) continue
     warned.windows.set(kind, at)
     if (!(await claimWindow($, kind, at))) continue
     const pace = kind === 'five_hour' ? paceOf(limit, now, s) : undefined
-    const next = pace?.word === 'limit in' && percent < 100 ? `At this rate you reach the limit in ${pace.value}.` : `It resets in ${untilReset(limit, now)}.`
-    const text = percent >= 100 ? `You reached your ${name} limit.` : `Your ${name} usage is at ${percent}%.`
+    const next = pace?.word === 'limit in' ? `At this rate you reach the limit in ${pace.value}.` : `It resets in ${untilReset(limit, now)}.`
+    const text = limit.percentUsed >= 100 ? `You reached your ${name} limit.` : `Your ${name} usage is at ${useIn(limit).text}.`
     await $.ui.toast(`${text} ${next}`, { timeoutMs: WARNING_MS })
     isWarned = true
   }
@@ -1506,7 +1528,7 @@ const keepWindow = async ($: EngineInterface, { kind, key, shown }: Kept): Promi
   const at = resetTime(limit)
   if (limit === undefined || !(at > now)) return // no reset time tells no window; one that is over was kept while it ran
   const percent = Math.min(100, Math.round(limit.percentUsed))
-  const isFull = limit.percentUsed >= 100 // 99.6 % shows as 100 as well
+  const isFull = limit.percentUsed >= 100 // 99.6 % is kept as 100 as well: `full` tells the two apart
   const isSame = (other: number) => Math.abs(other - at) < SAME_WINDOW
   const last = noted.get(kind)
   if (last !== undefined && isSame(last.at) && percent <= last.percent && (last.isFull || !isFull)) return
@@ -1599,6 +1621,9 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
   const isSevenOver = isOver(seven, now)
   const fivePct = five === undefined || isFiveOver ? undefined : Math.round(five.percentUsed)
   const sevenPct = seven === undefined || isSevenOver ? undefined : Math.round(seven.percentUsed)
+  // The colors go by the rounded %, as the warnings do; what is shown says 100% only at the limit.
+  const fiveUse = five === undefined || isFiveOver ? undefined : useIn(five)
+  const sevenUse = seven === undefined || isSevenOver ? undefined : useIn(seven)
   const reset = isFiveOver ? null : untilReset(five, now)
   const point = await read($, compactAt)
   const ctxTint = contextState(usage.context, point, settings).tint
@@ -1619,11 +1644,11 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
     ctx: ctx === undefined ? '—' : `${ctx}%`,
     input: used.input,
     output: used.output,
-    five: fivePct === undefined ? '—' : `${fivePct}%`,
+    five: fiveUse?.text ?? '—',
     hasGauge: fivePct !== undefined,
     reset,
     pace,
-    seven: sevenPct === undefined ? '—' : `${sevenPct}%`,
+    seven: sevenUse?.text ?? '—',
     sevenReset: sevenPct === undefined ? null : untilReset(seven, now),
     budget,
     time: span((now - usage.startedAt) / 60_000),
@@ -1661,7 +1686,7 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
       const time = new Date(resetTime(limit))
       const day = time.toDateString() === new Date(now).toDateString() ? '' : `${DAYS[time.getDay()]} `
       return [
-        `Your ${name} limit reset at ${day}${clockOf(time.getTime())} (last reading: ${Math.round(limit?.percentUsed ?? 0)}%).`,
+        `Your ${name} limit reset at ${day}${clockOf(time.getTime())} (last reading: ${limit === undefined ? '—' : useIn(limit).text}).`,
         'Claude’s next answer brings the new window’s figures.',
       ]
     }
@@ -1710,13 +1735,13 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
               : pace.value === '—'
                 ? noPace()
                 : `At this rate the window ends near ${pace.value}.`
-        return [`5-hour limit ${fivePct}% used${at(five)}.`, rate]
+        return [`5-hour limit ${figures.five} used${at(five)}.`, rate]
       }
       case 'seven':
       case 'sevenReset':
       case 'budget':
         if (isSevenOver) return over('7-day', seven)
-        return sevenPct === undefined ? noLimit('7-day') : [`7-day limit ${sevenPct}% used${at(seven)}.`, ...weekWords(week, now)]
+        return sevenPct === undefined ? noLimit('7-day') : [`7-day limit ${figures.seven} used${at(seven)}.`, ...weekWords(week, now)]
       case 'cost':
         return usage.cost === undefined
           ? ['Claude Code keeps no cost estimate for this session.']
@@ -1822,13 +1847,13 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
     ],
     tokens: () => [tap('tokens', '↑'), sp, <Text bold tabular>{count(used.input)}</Text>, sp, <Text dimColor>↓</Text>, sp, <Text bold tabular>{count(used.output)}</Text>],
     five: () =>
-      fivePct === undefined
+      fivePct === undefined || fiveUse === undefined
         ? [tap('five', '5h'), sp, <Text dimColor>—</Text>]
         : [
             tap('five', '5h'),
             sp,
             ...(d.gauge
-              ? [picture(gauge(fivePct, color(fivePct)), `5-hour limit ${fivePct}% used`, 46, 8, gaugeGlyphs(fivePct), color(fivePct)), sp]
+              ? [picture(gauge(fiveUse.fill, color(fivePct)), `5-hour limit ${fiveUse.text} used`, 46, 8, gaugeGlyphs(fiveUse.fill), color(fivePct)), sp]
               : []),
             <Text bold tabular color={color(fivePct).text}>{figures.five}</Text>,
           ],
@@ -1945,18 +1970,22 @@ const sceneOf = async ($: EngineInterface, e: Parameters<EngineInterface['ui']['
     const fitting = past.slice(0, most).filter((one, i) => (left -= rowsIn(noteOf(one), inside - before, room)) >= 0 || i === 0)
     return [
       <Text dimColor>{heading}</Text>,
-      ...fitting.map(({ at, percent, full }) => (
-        <Box key={`past-${at}`} flexDirection="row" flexWrap="nowrap" alignItems="center" columnGap={2}>
-          {whenOf(kind, at - ms, at)}
-          {isNarrow
-            ? []
-            : [picture(gauge(percent, color(percent)), `${percent}% of the ${name} limit used`, 46, 8, gaugeGlyphs(percent), color(percent))]}
-          <Box width={4} flexShrink={0} justifyContent="flex-end">
-            <Text bold tabular color={color(percent).text}>{`${percent}%`}</Text>
+      ...fitting.map(({ at, percent, full }) => {
+        // Kept as 100 without `full`: seen close to the limit, never at it.
+        const { text, fill } = useOf(percent, full !== undefined)
+        return (
+          <Box key={`past-${at}`} flexDirection="row" flexWrap="nowrap" alignItems="center" columnGap={2}>
+            {whenOf(kind, at - ms, at)}
+            {isNarrow
+              ? []
+              : [picture(gauge(fill, color(percent)), `${text} of the ${name} limit used`, 46, 8, gaugeGlyphs(fill), color(percent))]}
+            <Box width={4} flexShrink={0} justifyContent="flex-end">
+              <Text bold tabular color={color(percent).text}>{text}</Text>
+            </Box>
+            {full === undefined ? [] : [<Text dimColor>{noteOf({ at, percent, full })}</Text>]}
           </Box>
-          {full === undefined ? [] : [<Text dimColor>{noteOf({ at, percent, full })}</Text>]}
-        </Box>
-      )),
+        )
+      }),
     ]
   }
   return { shown, rows, d, figures, draw, detailsOf, history }

@@ -34,7 +34,19 @@ for (const [name, limit, value, color] of [
   ['7 is still yellow', seven(51, NOW + 7 * DAY), '7%/day', 'yellow'],
   ['6 is red', seven(52, NOW + 7 * DAY), '6%/day', 'red'],
   ['the last day: all that is left', seven(90, NOW + 3 * HOUR), '10%/day', 'yellow'],
-  ['a reading with a decimal: what 7d leaves, 90% there and 10% here', seven(90.4, NOW + 3 * HOUR), '10%/day', 'yellow'],
+  // A reading's decimal counts: no more is promised than there is.
+  ['the last day, a decimal: 9.6 left', seven(90.4, NOW + 3 * HOUR), '9%/day', 'yellow'],
+  ['the last day is one day, however little of it is left', seven(60.4, NOW + HOUR), '39%/day', 'green'],
+  ['one day, 50.6 left', seven(49.4, NOW + DAY), '50%/day', 'green'],
+  ['two days, 39.6 left', seven(60.4, NOW + 2 * DAY), '19%/day', 'green'],
+  ['two days, 40 left', seven(60, NOW + 2 * DAY), '20%/day', 'green'],
+  ['13.9 is yellow, as the 13 it shows', seven(86.1, NOW + DAY), '13%/day', 'yellow'],
+  ['6.9 is red, as the 6 it shows', seven(93.1, NOW + DAY), '6%/day', 'red'],
+  ['just 1 left', seven(99, NOW + DAY), '1%/day', 'red'],
+  ['0.9 left', seven(99.1, NOW + DAY), '<1%/day', 'red'],
+  ['0.4 left', seven(99.6, NOW + DAY), '<1%/day', 'red'],
+  // 70 / (112 / 24) is 14.999999999999998 to a computer.
+  ['just 15, which floating point puts a hair below', seven(30, NOW + 112 * HOUR), '15%/day', 'green'],
   ['less than 1 a day', seven(97), '<1%/day', 'red'],
   ['99.6 %: not used up yet', seven(99.6), '<1%/day', 'red'],
   ['a window that is over', seven(31, NOW - 1), '—', 'gray'],
@@ -61,16 +73,18 @@ test('budget: at the limit it says so, as the 5-hour pace does', async ($, on) =
 })
 
 test('budget: it follows the clock and each new reading', async ($, on) => {
-  const usage = { rateLimits: [seven(47)] as object[] }
+  // 53 left: 13 a day from 53 / 13 days before the reset, 7 seconds from now. A check comes every 15; more of them only take time.
+  const reset = NOW + Math.round((53 / 13) * DAY) + 7_000
+  const usage = { rateLimits: [seven(47, reset)] as object[] }
   const { ui, clock: time } = await startShowing([$, on], ['budget'], undefined, undefined, { usage: { get rateLimits() { return usage.rateLimits } } })
   const value = async () => {
     const texts = await textsOf(ui)
     return texts[texts.findIndex(t => t.text === 'budget') + 1]?.text
   }
-  expect(await value()).toBe('12%/day') // 53 for 4d 2h: 12.98
-  await time.advance(HOUR / 4)
-  expect(await value()).toBe('13%/day') // 13.01
-  usage.rateLimits = [seven(55)]
+  expect(await value()).toBe('12%/day') // 12.9997
+  await time.advance(15_000)
+  expect(await value()).toBe('13%/day') // 13.0003
+  usage.rateLimits = [seven(55, reset)]
   await time.advance(15_000)
   expect(await value()).toBe('11%/day')
   await ui.unmount()
@@ -110,7 +124,7 @@ const wordsOf = async (ui: Pick<Mounted, 'press' | 'findAll' | 'find'>, item: st
   await ui.press({ key: `item-${item}` })
   return lines
 }
-const first = (percent: number, at = RESET, left = '4d 2h') => `7-day limit ${percent}% used; resets at ${day(at)} ${clock(at)}, in ${left}.`
+const first = (percent: number | string, at = RESET, left = '4d 2h') => `7-day limit ${percent}% used; resets at ${day(at)} ${clock(at)}, in ${left}.`
 
 // The day the limit comes is a day of the machine's own time zone: these are whole days or a few minutes ahead, the same day in each.
 const FOUR = NOW + 4 * DAY
@@ -122,8 +136,9 @@ for (const [name, limit, lines] of [
   ['the limit comes tomorrow', seven(75, FOUR), [first(75, FOUR, '4d 0h'), '25% left for 4d 0h: about 6% a day. So far you used about 25% a day.', 'If you go on like that, you reach the limit tomorrow.']],
   ['the limit comes today', seven(99, NOW + 6 * DAY), [first(99, NOW + 6 * DAY, '6d 0h'), '1% left for 6d 0h: less than 1% a day. So far you used about 99% a day.', 'If you go on like that, you reach the limit today.']],
   ['an even pace, a hair too fast: both figures are the same, so no limit is named', seven(43, FOUR), [first(43, FOUR, '4d 0h'), '57% left for 4d 0h: about 14% a day. So far you used about 14% a day.']],
-  ['a reading with a decimal: what is used and what is left are 100 together', seven(31.4), [first(31), '69% left for 4d 2h: about 16% a day. So far you used about 11% a day.']],
-  ['99.6 %', seven(99.6), [first(100), 'Less than 1% left for 4d 2h. So far you used about 34% a day.', 'If you go on like that, you reach the limit today.']],
+  ['a reading with a decimal: what is left has it too', seven(31.4), [first(31), '68.6% left for 4d 2h: about 16% a day. So far you used about 11% a day.']],
+  ['a decimal that floating point makes 39.599999999999994', seven(60.4, NOW + 2 * DAY), [first(60, NOW + 2 * DAY, '2d 0h'), '39.6% left for 2d 0h: about 19% a day. So far you used about 12% a day.']],
+  ['99.6 %', seven(99.6), [first('>99'), 'Less than 1% left for 4d 2h. So far you used about 34% a day.', 'If you go on like that, you reach the limit today.']],
   ['the first day: too early for an average', seven(30, NOW + 6.5 * DAY), [first(30, NOW + 6.5 * DAY, '6d 12h'), '70% left for 6d 12h: about 10% a day.']],
   ['nothing used for two days', seven(0, NOW + 5 * DAY), [first(0, NOW + 5 * DAY, '5d 0h'), '100% left for 5d 0h: about 20% a day.']],
   ['hardly used', seven(1, NOW + 3 * DAY), [first(1, NOW + 3 * DAY, '3d 0h'), '99% left for 3d 0h: about 33% a day. So far you used less than 1% a day.']],
@@ -137,14 +152,16 @@ for (const [name, limit, lines] of [
   })
 }
 
-test('details on the last day: what is left, no “a day”', async ($, on) => {
-  const at = NOW + 3 * HOUR
-  const { ui } = await showing([$, on], [seven(90, at)])
-  const words = await wordsOf(ui, 'budget')
-  expect(words[0]).toMatch(/^7-day limit 90% used; resets at .*, in 3h 0m\.$/)
-  expect(words.slice(1)).toEqual(['10% left for 3h 0m. So far you used about 13% a day.'])
-  await ui.unmount()
-})
+for (const [percent, left] of [[90, '10%'], [90.4, '9.6%']] as const) {
+  test(`details on the last day, ${percent} % used: what is left, no “a day”`, async ($, on) => {
+    const at = NOW + 3 * HOUR
+    const { ui } = await showing([$, on], [seven(percent, at)])
+    const words = await wordsOf(ui, 'budget')
+    expect(words[0]).toMatch(/^7-day limit 90% used; resets at .*, in 3h 0m\.$/)
+    expect(words.slice(1)).toEqual([`${left} left for 3h 0m. So far you used about 13% a day.`])
+    await ui.unmount()
+  })
+}
 
 for (const [name, limit] of [['on the last day too', seven(97, NOW + 20 * HOUR)], ['one figure above the budget', seven(45, FOUR)]] as const) {
   test(`the day the limit comes is named ${name}`, async ($, on) => {
